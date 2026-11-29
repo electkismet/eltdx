@@ -646,8 +646,11 @@ def _import_bindings(imports):
 def _legacy_ast_projection(module, additions):
     """Remove only the exact reviewed SDK additions, preserving the old API."""
     current = _without_locations(module)
-    assert set(additions) <= {"imports", "functions", "methods", "constructors", "all", "optional_parameters"}
+    assert set(additions) <= {"imports", "replaced_imports", "class_members", "functions", "methods", "constructors", "all", "optional_parameters"}
     imports = _import_bindings(current["imports"])
+    for approved in additions.get("replaced_imports", []):
+        assert approved["after"] in imports, (current["path"], approved)
+        imports[imports.index(approved["after"])] = approved["before"]
     for added in additions.get("imports", []):
         assert added in imports, (current["path"], added)
         imports.remove(added)
@@ -671,6 +674,12 @@ def _legacy_ast_projection(module, additions):
         }
         current["functions"][current["functions"].index(function)] = before
     classes = {item["name"]: item for item in current["classes"]}
+    for name, replacements in additions.get("class_members", {}).items():
+        for approved in replacements:
+            assert approved["before"]["name"] == approved["after"]["name"]
+            members = classes[name]["members"]
+            assert approved["after"] in members, (current["path"], name, approved)
+            members[members.index(approved["after"])] = approved["before"]
     for name, methods in additions.get("methods", {}).items():
         for added in methods:
             assert added in classes[name]["methods"], (current["path"], name, added)

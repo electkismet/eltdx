@@ -314,13 +314,20 @@ pub fn kline_offsets_request(offset: u32, count: u32) -> Result<MacRequest> {
     build_request(0x124a, &body, MAC_HEAD_FLAG)
 }
 pub fn chart_sampling_request(id: &MacInstrumentId) -> Result<MacRequest> {
+    sampling_request(id, 0x254d, 0)
+}
+pub fn stock_chart_sampling_request(id: &MacInstrumentId) -> Result<MacRequest> {
+    sampling_request(id, 0x0fd1, 0x0100_0000)
+}
+fn sampling_request(id: &MacInstrumentId, command: u16, fixed: u32) -> Result<MacRequest> {
     let mut body = Vec::with_capacity(40);
     put_u16(&mut body, id.market().get());
     body.extend_from_slice(&id.code().wire_bytes());
     put_u16(&mut body, 1);
     put_u16(&mut body, 20);
-    body.extend_from_slice(&[0; 9]);
-    build_request(0x254d, &body, MAC_HEAD_FLAG)
+    put_u32(&mut body, fixed);
+    body.extend_from_slice(&[0; 5]);
+    build_request(command, &body, MAC_HEAD_FLAG)
 }
 pub fn goods_request(market: MacMarketId, start: u32, count: u32) -> Result<MacRequest> {
     if count > 1000 {

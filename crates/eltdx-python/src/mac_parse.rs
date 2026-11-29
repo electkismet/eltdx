@@ -204,7 +204,9 @@ pub fn mac_response_parse<'py>(
         "sampling" | "goods" => inventory(&r, &command, kind),
         "file_meta" => file_meta(&r),
         "file_download" => {
-            let result = if r.size()?.lt(8)? {
+            let empty_terminator = r.size()?.eq(9)?
+                && r.slice(&r.n(4)?, None)?.eq(PyBytes::new(py, &[0; 5]))?;
+            let result = if r.size()?.lt(8)? || empty_terminator {
                 PyBytes::new(py, b"").into_any()
             } else {
                 r.slice(&r.n(8)?, None)?

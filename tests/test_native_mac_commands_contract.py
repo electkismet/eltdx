@@ -33,8 +33,8 @@ from eltdx.mac import commands as mac
      "<HH2xH2xH5H", (1, 8, 600, 1, 200, 30, 40, 50, 200)),
     (mac.KlineOffsetCmd, (3, 128000), {}, 0x124A,
      "<II5x", (3, 128000)),
-    (mac.ChartSamplingCmd, (47, "IFL0"), {}, 0x254D,
-     "<H22sHH9x", (47, b"IFL0", 1, 20)),
+    (mac.ChartSamplingCmd, (1, "600000"), {}, 0x0FD1,
+     "<H22sHHI5x", (1, b"600000", 1, 20, 0x01000000)),
     (mac.GoodsListCmd, (47, 7, 600), {}, 0x2562,
      "<HII", (47, 7, 600)),
     (mac.FileListCmd, ("中文.dat", 7), {}, 0x1215,
@@ -225,7 +225,7 @@ def test_native_mac_sampling_width_is_read_twice_after_encoding(monkeypatch):
             return b"abcd"
 
     monkeypatch.setattr(mac, "build_mac_request", lambda ident, body: body)
-    assert Command(47, Code()).build_request() == struct.pack("<H22sHH9x", 47, b"abc", 1, 20)
+    assert Command(47, Code()).build_request() == struct.pack("<H22sHHI5x", 47, b"abc", 1, 20, 0x01000000)
     assert events == [("encode", "gbk"), ("width", 2), ("width", 3)]
 
 

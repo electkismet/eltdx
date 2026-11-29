@@ -84,10 +84,11 @@ fn tick_chart_and_sampling_keep_source_bits_and_have_distinct_request_shapes() -
         assert_eq!(u32_at(&body, 24), 20261116);
         assert_eq!(&body[28..], &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         frame(&mut stream, &chart())?;
-        let body = request(&mut stream, 0x1c, 0x254d)?;
+        let body = request(&mut stream, 0x1c, 0x0fd1)?;
         identity(&body);
         assert_eq!(u16_at(&body, 24), 1);
         assert_eq!(u16_at(&body, 26), 20);
+        assert_eq!(u32_at(&body, 28), 0x0100_0000);
         frame(&mut stream, &sampling())?;
         eof(&mut stream)
     })?;
@@ -486,7 +487,7 @@ fn mac_ex_shared_chart_and_sampling_use_the_same_login_owner_and_head_rewrite() 
 #[test]
 fn malformed_simple_payloads_fail_at_public_entry_without_reusing_the_socket() -> Case {
     for command in [
-        0x122d, 0x123e, 0x254d, 0x122a, 0x123d, 0x120f, 0x124a, 0x1215, 0x1217, 0x2562, 0x1218,
+        0x122d, 0x123e, 0x0fd1, 0x122a, 0x123d, 0x120f, 0x124a, 0x1215, 0x1217, 0x2562, 0x1218,
     ] {
         let (endpoint, task) = peer(move |mut stream| {
             setup_mac(&mut stream)?;
@@ -510,7 +511,7 @@ fn malformed_simple_payloads_fail_at_public_entry_without_reusing_the_socket() -
             0x123e => client
                 .tick_charts(&TickChartsQuery::new(id), &options)
                 .map(|_| ()),
-            0x254d => client
+            0x0fd1 => client
                 .chart_sampling(&ChartSamplingQuery::new(id), &options)
                 .map(|_| ()),
             0x122a => client
@@ -645,4 +646,22 @@ fn precancelled_simple_services_do_not_open_a_connection() -> Case {
     );
     client.close()?;
     Ok(())
+}
+
+#[test]
+fn empty_file_chunk_does_not_return_terminal_padding() -> Case {
+    let (endpoint, task) = peer(|mut stream| {
+        setup_mac(&mut stream)?;
+        request(&mut stream, 0x1c, 0x1217)?;
+        frame(&mut stream, &[1, 0, 0, 0, 0, 0, 0, 0, 0])?;
+        eof(&mut stream)
+    })?;
+    let client = MacClient::builder().with_endpoints(vec![endpoint]).build()?;
+    let bytes = client.download_chunk(
+        &DownloadChunkQuery::new(RemoteFileName::new("missing.bin")?),
+        &OperationOptions::default(),
+    )?;
+    assert!(bytes.is_empty());
+    client.close()?;
+    join(task)
 }

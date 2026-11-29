@@ -421,13 +421,20 @@ pub fn mac_command_build<'py>(
             let raw = command.getattr("code")?.call_method1("encode", ("gbk",))?;
             let padded = padded(py, raw, || command.getattr("_CODE_LEN"))?;
             let method = module.getattr("struct")?.getattr("pack")?;
-            method.call1((
+            let body = method.call1((
                 layout::SAMPLING_FORMAT,
                 command.getattr("market")?,
                 padded,
                 1,
                 20,
-            ))?
+            ))?;
+            if command.getattr("MSG_ID")?.extract::<u16>()? == 0x0fd1 {
+                let mut bytes = body.extract::<Vec<u8>>()?;
+                bytes[28..32].copy_from_slice(&0x0100_0000_u32.to_le_bytes());
+                PyBytes::new(py, &bytes).into_any()
+            } else {
+                body
+            }
         }
         "file_meta" | "file_download" => {
             let raw = command

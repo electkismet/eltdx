@@ -1,21 +1,14 @@
-"""MAC-EX 复用的 MAC 命令（**薄转发层**）。
+"""MAC-EX 命令共用 MAC 的编码和解码实现。
 
-单一事实来源在 :mod:`eltdx.mac.commands`；本模块只做再导出，理由与
-:mod:`eltdx.ex.mac_models` 相同——同一批命令不应有两份定义。
-
-.. warning::
-   本模块**曾经**复制过一份 ``mac/commands.py`` 的命令类。两份副本随后各自
-   漂移，并因此产生过真实缺陷：``SymbolBarCmd`` 的帧体少 1 个标志字节
-   （``bbb`` 而非 ``bbbb``），服务端对任何标的都只回 1 字节空体，导致
-   ``MacClient.get_stock_kline`` 全线抛 ``ProtocolError``。合并为单一来源后
-   该类问题不会再出现——**请勿在此重新定义命令类**。
+扩展市场缩略采样使用 0x254D，A 股缩略采样使用 0x0FD1。
+其余共享命令通过再导出保持请求布局一致。
 """
 
 from __future__ import annotations
 
 from eltdx.mac.bitmap import FieldBit
 from eltdx.mac.commands import (
-    ChartSamplingCmd,
+    _ExChartSamplingCmd as ChartSamplingCmd,
     GoodsListCmd,
     SymbolBarCmd,
     SymbolQuotesCmd,

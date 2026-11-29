@@ -239,6 +239,12 @@ def test_extension_mac_models_keep_field_layouts_and_shared_reexports():
     for name in mac_commands.__all__:
         if name == "DEFAULT_QUOTE_FIELDS":
             continue
+        if name == "ChartSamplingCmd":
+            assert mac_commands.ChartSamplingCmd is commands._ExChartSamplingCmd
+            assert issubclass(mac_commands.ChartSamplingCmd, commands.ChartSamplingCmd)
+            assert mac_commands.ChartSamplingCmd.MSG_ID == 0x254D
+            assert commands.ChartSamplingCmd.MSG_ID == 0x0FD1
+            continue
         origin = mac_enums if name in ("Adjust", "Period") else commands
         assert getattr(mac_commands, name) is getattr(origin, name)
 

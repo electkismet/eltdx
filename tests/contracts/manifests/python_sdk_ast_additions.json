@@ -937,7 +937,21 @@
           "name": "modules",
           "asname": "_MODULES"
         }
-      ]
+      ],
+      "class_members": {
+        "ChartSamplingCmd": [
+          {
+            "before": {
+              "name": "MSG_ID",
+              "value_expr": "9549"
+            },
+            "after": {
+              "name": "MSG_ID",
+              "value_expr": "4049"
+            }
+          }
+        ]
+      }
     },
     "src/eltdx/mac/price_rules.py": {
       "imports": [
@@ -2427,6 +2441,24 @@
           "level": 0,
           "name": "time",
           "asname": null
+        }
+      ]
+    },
+    "src/eltdx/ex/mac_commands.py": {
+      "replaced_imports": [
+        {
+          "before": {
+            "source": "eltdx.mac.commands",
+            "level": 0,
+            "name": "ChartSamplingCmd",
+            "asname": null
+          },
+          "after": {
+            "source": "eltdx.mac.commands",
+            "level": 0,
+            "name": "_ExChartSamplingCmd",
+            "asname": "ChartSamplingCmd"
+          }
         }
       ]
     }

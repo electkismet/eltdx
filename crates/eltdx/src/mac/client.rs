@@ -588,7 +588,8 @@ impl MacClient {
         let context = self
             .inner
             .context(Instant::now(), "mac.chart_sampling", options)?;
-        let reply = chart_sampling(&self.inner, &context, query)?;
+        let request = commands::stock_chart_sampling_request(query.id())?;
+        let reply = chart_sampling(&self.inner, &context, request)?;
         context.finish()?;
         Ok(reply)
     }
@@ -879,7 +880,8 @@ impl MacExClient {
         let context = self
             .inner
             .context(Instant::now(), "mac-ex.chart_sampling", options)?;
-        let reply = chart_sampling(&self.inner, &context, query.common())?;
+        let request = commands::chart_sampling_request(query.common().id())?;
+        let reply = chart_sampling(&self.inner, &context, request)?;
         context.finish()?;
         Ok(reply)
     }
@@ -987,11 +989,11 @@ fn tick_chart(
 fn chart_sampling(
     owner: &MacOwner,
     context: &crate::operation::OperationContext,
-    query: &ChartSamplingQuery,
+    request: commands::MacRequest,
 ) -> Result<Vec<WireFloat>> {
-    let request = commands::chart_sampling_request(query.id())?;
+    let command = request.command;
     owner
-        .exchange(context, owner.mac_work(request)?, 0x254d, |body, _| {
+        .exchange(context, owner.mac_work(request)?, command, |body, _| {
             session::rows(decode::chart_sampling(&body)?, u16::MAX, 42, 4)
         })
         .map(|reply| reply.value)

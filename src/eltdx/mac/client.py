@@ -436,7 +436,7 @@ class MacClient:
         return load_native().extension_single(self, "mac", "ticks", (market, code, date, days), None, _MODULES[__name__])
 
     def get_chart_sampling(self, market: int, code: str) -> list[float]:
-        """获取分时缩略采样价格点（240 个点）。"""
+        """获取 A 股分时缩略采样价格点，数量以响应为准。"""
 
         from eltdx._native_abi import load_native
 

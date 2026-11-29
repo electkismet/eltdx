@@ -7,7 +7,7 @@ hide:
 
 # MAC 商品列表
 
-向当前 MAC 主机请求扩展商品列表。
+向当前 MAC 主机请求扩展商品列表。2026-11-29 在三台默认 A 股 7709 主机上实测持续超时。扩展市场商品目录应使用 MacExClient 连接 7727。
 
 | 客户端 | 端口 | 协议 / 实现 | 返回类型 |
 | --- | --- | --- | --- |
@@ -29,13 +29,13 @@ MacClient.get_goods_list(market: int, start: int=0, count: int=600) -> list[Good
 
 ## 使用示例
 
-示例代码用于展示调用方式。
+以下示例使用已联网验证的扩展市场入口。原 get_goods_list 仍向当前连接发送 0x2562，需由服务器提供该服务。
 
 ```python
-from eltdx.mac import MacClient
+from eltdx.ex import MacExClient
 
-with MacClient() as client:
-    result = client.get_goods_list(47, start=0, count=100)
+with MacExClient() as client:
+    result = client.goods_list(47, start=0, count=100)
     print(result)
 ```
 

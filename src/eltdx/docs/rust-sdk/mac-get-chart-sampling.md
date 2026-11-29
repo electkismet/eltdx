@@ -9,13 +9,13 @@ hide:
 
 ## 作用
 
-读取分时走势图采样。
+读取 A 股分时走势图采样，使用 0x0FD1。2026-11-29 在两台 MAC 服务器上实测均返回 61 个价格点。扩展市场使用 MacExClient 的 0x254D 接口。
 
 ## 示例
 
 在 `Cargo.toml` 中启用 `eltdx = { version = "=3.4.0-beta.4", features = ["mac"] }`。示例接收已配置的 MAC 客户端和证券身份，调用方使用完毕后关闭客户端。
 
-客户端的服务器地址与连接步骤见 [连接配置](mac-connection.md)。 证券身份应取自同一服务器的市场和代码。[查看 MAC 商品目录](mac-get-goods-list.md)。
+客户端的服务器地址与连接步骤见 [连接配置](mac-connection.md)。 A 股市场号使用 0 表示深圳、1 表示上海，代码保留六位及前导零。
 
 ```rust
 use eltdx::{OperationOptions, Result};

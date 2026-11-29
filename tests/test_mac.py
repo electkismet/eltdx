@@ -490,7 +490,16 @@ def test_build_kline_offset() -> None:
 
 def test_build_chart_sampling() -> None:
     req = ChartSamplingCmd(0, "600000").build_request()
+    assert_mac_frame(req, 0x0FD1)
+    assert req[40:44] == bytes.fromhex("00000001")
+
+
+def test_ex_chart_sampling_preserves_extended_market_command() -> None:
+    from eltdx.ex.mac_commands import ChartSamplingCmd as ExChartSamplingCmd
+
+    req = ExChartSamplingCmd(31, "00700").build_request()
     assert_mac_frame(req, 0x254D)
+    assert req[40:44] == bytes(4)
 
 
 def test_build_goods_list() -> None:
@@ -777,6 +786,11 @@ def test_parse_file_list() -> None:
 def test_parse_file_download() -> None:
     assert FileDownloadCmd("x").parse_response(b"12345678DATA") == b"DATA"
     assert FileDownloadCmd("x").parse_response(b"123") == b""
+
+
+def test_parse_empty_file_chunk_does_not_return_terminal_padding() -> None:
+    body = struct.pack("<II", 3, 0) + b"\x00"
+    assert FileDownloadCmd("missing.bin", 3).parse_response(body) == b""
 
 
 def test_parse_server_info() -> None:

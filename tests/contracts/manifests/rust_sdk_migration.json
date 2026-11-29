@@ -4781,7 +4781,7 @@
       "kind": "同步客户端 / 协议接口",
       "catalog_source": "MAC",
       "catalog_doc": "extended/mac-get_chart_sampling.md",
-      "catalog_protocol": "0x254D / 7709",
+      "catalog_protocol": "0x0FD1 / 7709",
       "rust_protocol_status": "none",
       "public_sdk_status": "unimplemented",
       "sdk_evidence": [],

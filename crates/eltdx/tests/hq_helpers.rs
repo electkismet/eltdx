@@ -21,6 +21,63 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[test]
+fn planned_finance_batches_do_not_consume_recovery_attempts() {
+    let numbers = (0..81)
+        .map(|index| format!("{:06}", 600000 + index))
+        .collect::<Vec<_>>();
+    let catalog = numbers.clone();
+    let finance_calls = Arc::new(AtomicUsize::new(0));
+    let seen = finance_calls.clone();
+    let server = hq_server::Server::start(move |request| match request.msg_type {
+        0x044d if hq_server::directory_offset(request) == 0 => hq_server::directory(
+            &catalog.iter().map(|code| (code.as_str(), 2)).collect::<Vec<_>>(),
+        ),
+        0x044d => hq_server::directory(&[]),
+        0x054c => hq_server::snapshots(
+            &hq_server::snapshot_codes(request)
+                .iter()
+                .map(|code| (code.as_str(), 1_000))
+                .collect::<Vec<_>>(),
+        ),
+        0x0547 => hq_server::refresh(&[]),
+        0x0010 => {
+            seen.fetch_add(1, Ordering::SeqCst);
+            hq_server::finance(
+                &hq_server::finance_codes(request)
+                    .iter()
+                    .map(|code| (code.as_str(), 2.0, 4.0, 0.25))
+                    .collect::<Vec<_>>(),
+            )
+        }
+        _ => panic!("unexpected command"),
+    })
+    .unwrap();
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .extra_attempt_budget(0)
+        .build()
+        .unwrap();
+    let ids = numbers
+        .iter()
+        .map(|code| format!("sh{code}").parse().unwrap())
+        .collect::<Vec<_>>();
+    let result = client
+        .helpers()
+        .stock_profile_table(
+            &ids,
+            &ProfileQuery::new().with_security(false).unwrap(),
+            &OperationOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(finance_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(result.rows().len(), ids.len());
+    assert!(result.rows().iter().all(|row| row.finance().is_some()));
+    client.close().unwrap();
+    server.finish().unwrap();
+}
+
+#[test]
 fn pure_fund_flow_is_available_without_optional_features_or_a_python_runtime() {
     let flow = classify_fund_flow(&[]).unwrap();
     assert_eq!(flow.classified_count(), 0);

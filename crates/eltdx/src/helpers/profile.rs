@@ -291,14 +291,19 @@ impl HelperService {
             .try_reserve(ids.len().div_ceil(80))
             .map_err(allocation_error)?;
         let mut any_failed = false;
-        for chunk in super::service::full_quote_chunks(ids) {
+        for (index, chunk) in super::service::full_quote_chunks(ids).enumerate() {
             context.check_boundary(TimeoutPhase::Admission)?;
+            let purpose = if index == 0 {
+                ChildPurpose::Required
+            } else {
+                ChildPurpose::Page
+            };
             match corporate.finance_collect_in_context(
                 context,
                 chunk,
                 &query,
                 80,
-                ChildPurpose::Fallback,
+                purpose,
             ) {
                 Ok(batch) => {
                     if batch.len() != chunk.len() {

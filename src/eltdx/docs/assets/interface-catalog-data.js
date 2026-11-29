@@ -1969,12 +1969,12 @@ window.ELTDX_CATALOG = {
       "api": "MacClient.get_chart_sampling(...)",
       "aliases": [
         "MacClient",
-        "0x254D",
+        "0x0FD1",
         "get_chart_sampling"
       ],
-      "protocol": "0x254D / 7709",
+      "protocol": "0x0FD1 / 7709",
       "kind": "同步客户端 / 协议接口",
-      "summary": "读取用于小走势图的价格采样序列。",
+      "summary": "读取 A 股小走势图价格采样序列，实测返回 61 点。",
       "return_model": "list[float]",
       "doc": "extended/mac-get_chart_sampling.md"
     },
@@ -2264,7 +2264,7 @@ window.ELTDX_CATALOG = {
       ],
       "protocol": "0x2562 / 7709",
       "kind": "同步客户端 / 协议接口",
-      "summary": "向当前 MAC 主机请求扩展商品列表。",
+      "summary": "向当前 MAC 主机请求扩展商品列表；默认 A 股主机实测超时，扩展商品请用 MacExClient.goods_list。",
       "return_model": "list[GoodsItem]",
       "doc": "extended/mac-get_goods_list.md"
     },

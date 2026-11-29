@@ -561,15 +561,22 @@ pub(crate) fn download_chunk_with(
     }
     let view = View::new(body, "0x1217");
     let prefix = view.array(0)?;
-    if body.len() - 8 > requested as usize {
+    // Live servers terminate an empty chunk with a zero byte after an
+    // index/zero-length header. That terminator is not file content.
+    let payload = if body.len() == 9 && body[4..] == [0; 5] {
+        &body[8..8]
+    } else {
+        &body[8..]
+    };
+    if payload.len() > requested as usize {
         return Err(protocol(
             "MAC download response exceeds requested chunk size",
         ));
     }
-    before_allocate(body.len() - 8)?;
+    before_allocate(payload.len())?;
     Ok(DownloadChunk {
         prefix,
-        bytes: body[8..].to_vec(),
+        bytes: payload.to_vec(),
     })
 }
 fn json_rows(body: &[u8]) -> Result<Vec<Vec<Value>>> {

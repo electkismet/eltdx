@@ -9,19 +9,21 @@ hide:
 
 ## 作用
 
-分页读取指定市场商品列表。
+分页读取指定市场商品列表。2026-11-29 在三台默认 A 股 7709 主机上实测持续超时。扩展市场应使用 MacExClient 连接 7727，并调用其 goods 方法。
 
 ## 示例
 
-在 `Cargo.toml` 中启用 `eltdx = { version = "=3.4.0-beta.4", features = ["mac"] }`。示例函数接收已配置的 MAC 客户端。调用方使用结束后关闭客户端。
+在 `Cargo.toml` 中启用 `eltdx = { version = "=3.4.0-beta.4", features = ["mac"] }`。示例函数接收已配置的 MAC-EX 客户端。调用方使用结束后关闭客户端。
 
-客户端的服务器地址与连接步骤见 [连接配置](mac-connection.md)。
+客户端的服务器地址与连接步骤见 [连接配置](macex-connection.md)。
 
 ```rust
 use eltdx::{OperationOptions, Result};
-use eltdx::mac::{MacClient, GoodsQuery, MacMarketId};
+use eltdx::mac::MacExClient;
+use eltdx::mac::ex_query::GoodsQuery;
+use eltdx::ex::ExMarketId;
 
-fn query(client: &MacClient, market: MacMarketId) -> Result<()> {
+fn query(client: &MacExClient, market: ExMarketId) -> Result<()> {
     let query = GoodsQuery::new(market);
     let result = client.goods(&query, &OperationOptions::default())?;
     println!("本页 {} 条，下一页位置 {:?}", result.rows().len(), result.next_offset());
@@ -43,4 +45,4 @@ fn query(client: &MacClient, market: MacMarketId) -> Result<()> {
 
 遍历 `rows()`，通过 `actual_code()` 与 `display_name()` 读取代码和可能存在的显示名称。
 
-[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/mac/struct.MacClient.html#method.goods)
+[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/mac/struct.MacExClient.html#method.goods)

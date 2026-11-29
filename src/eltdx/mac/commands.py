@@ -425,14 +425,14 @@ class KlineOffsetCmd(BaseCommand[KlineOffsetInfo]):
 
 
 # ============================================================
-# 缩略采样 / 商品列表 / 文件：0x254D / 0x2562 / 0x1215 / 0x1217
+# 缩略采样 / 商品列表 / 文件：0x0FD1 / 0x2562 / 0x1215 / 0x1217
 # ============================================================
 
 
 class ChartSamplingCmd(BaseCommand[list[float]]):
-    """获取分时缩略采样价格点（0x254D，返回 240 个 float）。"""
+    """获取 A 股分时缩略采样价格点（0x0FD1）。"""
 
-    MSG_ID = 0x254D
+    MSG_ID = 0x0FD1
     _CODE_LEN = 22
     _RESPONSE_HEADER_SIZE = 42  # H(2) + 22s(22) + 9*H(18)
 
@@ -447,6 +447,12 @@ class ChartSamplingCmd(BaseCommand[list[float]]):
     def parse_response(self, body: bytes) -> list[float]:
         from eltdx._native_abi import load_native
         return load_native().mac_response_parse("sampling", self, body, _MODULES[__name__])
+
+
+class _ExChartSamplingCmd(ChartSamplingCmd):
+    """扩展市场使用 0x254D，共用价格序列解码。"""
+
+    MSG_ID = 0x254D
 
 
 class GoodsListCmd(BaseCommand[list[GoodsItem]]):
