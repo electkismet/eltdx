@@ -93,6 +93,68 @@ fn current_trades_use_the_server_trading_date() -> Result<(), Box<dyn std::error
 }
 
 #[test]
+fn trade_batch_metadata_uses_the_data_date() -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start_all(|request| match request.msg_type {
+        0x000d => {
+            let mut body = vec![0; 189];
+            body[42..46].copy_from_slice(&20261127_u32.to_le_bytes());
+            body[50..54].copy_from_slice(&20261127_u32.to_le_bytes());
+            body
+        }
+        0x0fc5 | 0x0fc6 => payload(request, &[]),
+        other => panic!("unexpected command {other:#x}"),
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let options = OperationOptions::default();
+    let ids = [id()];
+    for (query, expected) in [
+        (TradeQuery::new(), TradingDate::new(2026, 11, 27)?),
+        (historical(), TradingDate::new(2026, 8, 13)?),
+    ] {
+        let metadata = [
+            client
+                .trades()
+                .page_many(&ids, &query, &options)?
+                .meta()
+                .clone(),
+            client
+                .trades()
+                .collect_many(&ids, &query, &options)?
+                .meta()
+                .clone(),
+            client
+                .trades()
+                .columns_many(&ids, &query, &options)?
+                .meta()
+                .clone(),
+            client
+                .trades()
+                .collect_columns_many(&ids, &query, &options)?
+                .meta()
+                .clone(),
+            client
+                .trades()
+                .opening_match_many(&ids, &query, &options)?
+                .meta()
+                .clone(),
+        ];
+        for meta in metadata {
+            assert_eq!(meta.source().trading_date(), Some(expected));
+            assert!(meta
+                .sources()
+                .iter()
+                .all(|source| source.trading_date() == Some(expected)));
+        }
+    }
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
 fn collect_keeps_page_local_order_absolute_indices_late_trades_and_raw_ranges(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let seen = Arc::new(Mutex::new(Vec::new()));

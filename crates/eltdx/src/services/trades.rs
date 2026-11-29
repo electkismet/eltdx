@@ -761,8 +761,12 @@ impl TradeService {
                     BatchItemState::Present(project(result)?),
                 ));
             }
-            let meta =
-                aggregate_meta(&context, &metas, Some(metadata.version()))?.with_trading_date(date);
+            let data_date = metas
+                .first()
+                .and_then(|meta| meta.source().trading_date())
+                .unwrap_or(date);
+            let meta = aggregate_meta(&context, &metas, Some(metadata.version()))?
+                .with_trading_date(data_date);
             Ok(BatchOutcome::with_meta(items, meta))
         })();
         self.finish_pinned(&context, &mut pin, result)

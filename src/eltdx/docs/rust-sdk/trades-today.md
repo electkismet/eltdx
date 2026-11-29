@@ -67,3 +67,5 @@ let histories = service.collect_many(&[id.clone()], &query, &options)?;
 ## 当前交易日期
 
 当日请求优先使用响应连接在握手中提供的交易日期。周末返回周五行情时，日期仍标为周五。握手没有有效交易日期时使用客户端时钟日期。显式历史日期按查询参数保留。
+
+批量查询的 `result.meta().source().trading_date()` 与每只证券的成交数据使用同一交易日期。`page_many`、`collect_many`、`columns_many`、`collect_columns_many` 和 `opening_match_many` 均遵循这一规则。

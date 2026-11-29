@@ -217,6 +217,17 @@ fn inferred_identity(row: &Row, code: &str, market_field: &str) -> Option<Ashare
     if let Some(market) = market(row, market_field).filter(|market| market.get() <= 2) {
         return AshareCode::new(market, code).ok();
     }
+    // F10 derived identities retain Python's legacy prefix heuristic. The
+    // original market value remains available through market() and raw().
+    if ["010", "019", "120", "122", "124", "126", "130"]
+        .iter()
+        .any(|prefix| code.starts_with(prefix))
+    {
+        return AshareCode::new(F10MarketCode::new(1), code).ok();
+    }
+    if code.starts_with("127") {
+        return AshareCode::new(F10MarketCode::new(0), code).ok();
+    }
     code.parse::<crate::types::SecurityId>()
         .ok()
         .map(AshareCode::from)
@@ -399,6 +410,8 @@ impl IndexTrackingProduct {
             super::super::collection::column("index_tracking_products", "fee_rate_pct"),
         )
     }
+    /// Uses the explicit exchange when available, otherwise the Python-compatible
+    /// code-prefix heuristic. A derived exchange is not verified listing data.
     pub fn inferred_identity(&self) -> Option<AshareCode> {
         inferred_identity(&self.raw, "N001", "sc")
     }

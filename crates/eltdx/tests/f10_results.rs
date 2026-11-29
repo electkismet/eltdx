@@ -1005,6 +1005,39 @@ fn board_snapshot_counts_against_request_budget() -> TestResult {
 }
 
 #[test]
+fn tracking_identity_fallback_matches_python_code_prefixes() -> TestResult {
+    let reply = br#"{"ResultSets":[{"ColName":["N001","sc"],"Content":[["010311",33],["019001",33],["124001",33],["130001",33],["127001",33],["010311",0],["510300",33],["012345",33],["invalid",33]]}]}"#;
+    let (url, worker) = fixture(vec![(
+        "CWServ.skef10_zs_jbxx_gzbd".to_owned(),
+        br#"{"Params":["000300","1","100"]}"#.to_vec(),
+        reply.to_vec(),
+    )])?;
+    let client = F10Client::builder().with_base_url(url).build()?;
+    let result = client.index_tracking_products(
+        &IndexTrackingProductsQuery::new(AshareCode::new(F10MarketCode::new(1), "000300")?),
+        &OperationOptions::default(),
+    )?;
+    let expected = [
+        Some("sh010311"),
+        Some("sh019001"),
+        Some("sh124001"),
+        Some("sh130001"),
+        Some("sz127001"),
+        Some("sz010311"),
+        Some("sh510300"),
+        Some("sz012345"),
+        None,
+    ];
+    for (row, expected) in result.rows().iter().zip(expected) {
+        assert_eq!(row.full_code().as_deref(), expected);
+    }
+    assert_eq!(result.rows()[0].market(), Some(F10MarketCode::new(33)));
+    client.close()?;
+    worker.join().map_err(|_| "fixture panicked")??;
+    Ok(())
+}
+
+#[test]
 fn tracking_numeric_units_are_explicit_and_unknown_columns_are_not_interpreted() -> TestResult {
     let reply = br#"{"ResultSets":[{"ColName":["N001","N002","N003","N004","N005","N006","N007","N008","N011","N012","sc"],"Content":[["510300","ETF","100.25",9007199254740993,"1.5","bad",{"unknown":true},"2024/02/29","2.5","NaN",1],["000051","fund",null,null,null,null,null,null,null,null,33]]}]}"#;
     let (url, worker) = fixture(vec![(
