@@ -26,6 +26,80 @@ def stub_connection(monkeypatch, module, events):
     return create
 
 
+@pytest.mark.parametrize("fail", [False, True])
+def test_mac_goods_uses_extension_service_and_closes(monkeypatch, fail):
+    events = []
+    expected = [object()]
+    failure = RuntimeError("goods failed")
+
+    class CatalogClient:
+        def __init__(self, **kwargs):
+            events.append(("open", kwargs))
+
+        def goods_list(self, market, start, count):
+            events.append(("goods", market, start, count))
+            if fail:
+                raise failure
+            return expected
+
+        def close(self):
+            events.append(("close",))
+
+    monkeypatch.setattr(mac_ex, "MacExClient", CatalogClient)
+    client = mac.MacClient(host="127.0.0.1", timeout=2)
+    client._conn = SimpleNamespace(execute=lambda command: pytest.fail("goods sent to stock port"))
+    if fail:
+        with pytest.raises(RuntimeError) as caught:
+            client.get_goods_list(31, 4, 7)
+        assert caught.value is failure
+    else:
+        assert client.get_goods_list(31, 4, 7) is expected
+    assert events == [
+        ("open", {"port": 7727, "timeout": 2}),
+        ("goods", 31, 4, 7),
+        ("close",),
+    ]
+
+
+@pytest.mark.parametrize("flag", [1, 255])
+def test_mac_files_use_the_stock_servers_file_commands(flag):
+    client = mac.MacClient(host="127.0.0.1")
+    seen = []
+
+    def execute(command):
+        packet = command.build_request()
+        code = int.from_bytes(packet[10:12], "little")
+        seen.append(code)
+        if code == 0x02C5:
+            body = (3).to_bytes(4, "little") + bytes([flag]) + b"a" * 32 + b"\0"
+        elif code == 0x06B9:
+            body = (3).to_bytes(4, "little") + b"abc"
+        else:
+            pytest.fail(f"unexpected file command {code:#x}")
+        return command.parse_response(body)
+
+    client._conn = SimpleNamespace(execute=execute)
+    metadata = client.get_file_meta("zhb.zip")
+    assert (metadata.size, metadata.hash) == (3, "a" * 32)
+    assert metadata.flag == (flag if flag < 128 else flag - 256)
+    assert client.download_file_chunk("zhb.zip", 1, 0, 3) == b"abc"
+    assert client.download_file("zhb.zip") == b"abc"
+    assert seen == [0x02C5, 0x06B9, 0x02C5, 0x06B9]
+
+
+@pytest.mark.parametrize("method,args", [
+    ("get_file_meta", ("zhb.zip",)),
+    ("download_file_chunk", ("zhb.zip", 1, 0, 3)),
+])
+def test_mac_stock_file_invalid_response_raises_protocol_error(method, args):
+    from eltdx.exceptions import ProtocolError
+
+    client = mac.MacClient(host="127.0.0.1")
+    client._conn = SimpleNamespace(execute=lambda command: command.parse_response(b"\0"))
+    with pytest.raises(ProtocolError):
+        getattr(client, method)(*args)
+
+
 def ex_client(monkeypatch, events, **kwargs):
     stub_connection(monkeypatch, ex, events)
     return ex.ExTdxClient(hosts=["a", "b"], probe_on_connect=False, **kwargs)

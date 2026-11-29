@@ -35,6 +35,7 @@ pub(crate) struct MacOwner {
     pub catalogs: Mutex<super::catalog::Catalogs>,
     owner: Arc<SessionOwner>,
     domain: Domain,
+    goods_owner: Mutex<Option<Arc<MacOwner>>>,
 }
 pub(crate) struct Reply<T> {
     pub value: T,
@@ -70,7 +71,40 @@ impl MacOwner {
             owner,
             domain,
             catalogs: Mutex::new(super::catalog::Catalogs::default()),
+            goods_owner: Mutex::new(None),
         }))
+    }
+    pub(crate) fn goods_owner(&self) -> Result<Option<Arc<Self>>> {
+        if !self
+            .config
+            .endpoints()
+            .iter()
+            .all(|endpoint| endpoint.port() == super::config::MAC_PORT)
+        {
+            return Ok(None);
+        }
+        let mut cached = self
+            .goods_owner
+            .lock()
+            .map_err(|_| Error::new(ErrorKind::Internal, "MAC catalog owner lock poisoned"))?;
+        if cached.is_none() {
+            let mut config = self.config.clone();
+            config.endpoints = super::config::default_ex_endpoints();
+            let session = Session::with_profile(
+                config.endpoints().to_vec(),
+                Arc::new(super::profile::MacExProfile { login: None }),
+            );
+            *cached = Some(Arc::new(Self {
+                config,
+                session,
+                common: self.common.clone(),
+                catalogs: Mutex::new(super::catalog::Catalogs::default()),
+                owner: Arc::clone(&self.owner),
+                domain: Domain::MacEx,
+                goods_owner: Mutex::new(None),
+            }));
+        }
+        Ok(cached.clone())
     }
     pub fn context(
         &self,
@@ -365,6 +399,42 @@ impl MacOwner {
             ));
         }
         self.connect(context)
+    }
+}
+
+#[cfg(test)]
+mod goods_routing_tests {
+    use super::*;
+
+    #[test]
+    fn goods_companion_reuses_parent_close_state_and_config() -> Result<()> {
+        let config = super::super::config::MacConfig::default().transport;
+        let owner = MacOwner::new(
+            config.clone(),
+            Arc::new(super::super::profile::MacProfile {
+                policy: super::super::handshake::MacSetupPolicy::default(),
+            }),
+            Domain::Mac,
+        )?;
+        let companion = owner
+            .goods_owner()?
+            .expect("default stock port has a catalog companion");
+        assert!(Arc::ptr_eq(&companion, &owner.goods_owner()?.unwrap()));
+        assert!(Arc::ptr_eq(&owner.owner, &companion.owner));
+        assert_eq!(
+            companion.config.endpoints(),
+            super::super::config::default_ex_endpoints()
+        );
+        assert_eq!(companion.config.timeout(), config.timeout());
+        assert_eq!(
+            companion.config.max_operation_bytes(),
+            config.max_operation_bytes()
+        );
+        owner.close()?;
+        assert!(companion
+            .context(Instant::now(), "test.closed", &OperationOptions::default())
+            .is_err());
+        Ok(())
     }
 }
 

@@ -25,6 +25,32 @@ fn payload(rows: &[(u16, u8, f32, u32, i32, u8)]) -> Vec<u8> {
 }
 
 #[test]
+fn current_auctions_use_the_server_trading_date() -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start_all(|request| match request.msg_type {
+        0x000d => {
+            let mut body = vec![0; 189];
+            body[42..46].copy_from_slice(&20261127_u32.to_le_bytes());
+            body[50..54].copy_from_slice(&20261127_u32.to_le_bytes());
+            body
+        }
+        0x056a => payload(&[(565, 0, 12.34, 100, 0, 0)]),
+        other => panic!("unexpected command {other:#x}"),
+    })?;
+    let client = TdxClient::builder()
+        .auction_endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let result =
+        client
+            .auctions()
+            .series(&id(), &AuctionQuery::new(), &OperationOptions::default())?;
+    assert_eq!(result.trading_date(), Some(TradingDate::new(2026, 11, 27)?));
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
 fn auctions_preserve_source_sequence_seconds_bits_raw_fields_and_date_dispatch(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let seen = Arc::new(Mutex::new(Vec::new()));

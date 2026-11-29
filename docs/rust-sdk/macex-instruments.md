@@ -45,4 +45,6 @@ fn query(client: &MacExClient, market: ExMarketId) -> Result<()> {
 
 通过 `rows()` 取本页商品，再通过每条记录的 `market()`、`code()`、`name()` 取得市场、代码和名称。
 
+首次查询会扫描商品目录以确定目标市场的记录位置。开启 `RawPolicy::RetainPayload` 时还会保留目录报文，大目录可能触及默认 64 MiB 操作预算。需要保留这类原始数据时，可在构建客户端时通过 `with_max_operation_bytes` 设置更大的预算。本次 600 条港股目录的原始字段核验使用了 256 MiB 预算。
+
 [查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/mac/struct.MacExClient.html#method.instruments)

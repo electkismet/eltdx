@@ -37,9 +37,9 @@ hide:
 | `MacClient.get_unusual` | 0x1237 | list[UnusualItem] | [市场盘口异动](mac-get_unusual.md) |
 | `MacClient.get_server_info` | 0x120F | ServerSession | [服务器交易时段](mac-get_server_info.md) |
 | `MacClient.get_kline_offset` | 0x124A | KlineOffsetInfo | [K线索引偏移](mac-get_kline_offset.md) |
-| `MacClient.get_file_meta` | 0x1215 | FileMeta | [服务器文件元信息](mac-get_file_meta.md) |
-| `MacClient.download_file_chunk` | 0x1217 | bytes | [服务器文件分片](mac-download_file_chunk.md) |
-| `MacClient.download_file` | 0x1215 + 0x1217 | bytearray | [服务器文件完整下载](mac-download_file.md) |
+| `MacClient.get_file_meta` | 0x02c5；其他连接 0x1215 | FileMeta | [服务器文件元信息](mac-get_file_meta.md) |
+| `MacClient.download_file_chunk` | 0x06b9；其他连接 0x1217 | bytes | [服务器文件分片](mac-download_file_chunk.md) |
+| `MacClient.download_file` | 默认 0x02c5 + 0x06b9 | bytearray | [服务器文件完整下载](mac-download_file.md) |
 | `MacClient.get_goods_list` | 0x2562 | list[GoodsItem] | [商品列表](mac-get_goods_list.md) |
 
 ## EX（7727）

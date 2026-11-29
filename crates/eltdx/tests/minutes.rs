@@ -70,6 +70,32 @@ fn sparkline_payload(market: u8, code: &str, echo: u8, prices: &[f32]) -> Vec<u8
 }
 
 #[test]
+fn today_uses_the_servers_trading_day_on_a_weekend() -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start_all(|request| match request.msg_type {
+        0x000d => {
+            let mut body = vec![0; 189];
+            body[42..46].copy_from_slice(&20261127_u32.to_le_bytes());
+            body[50..54].copy_from_slice(&20261127_u32.to_le_bytes());
+            body
+        }
+        0x044d => catalog(request),
+        0x0537 => vec![1, 0, 0, 0, 10, 12, 3],
+        _ => panic!("unexpected command 0x{:04x}", request.msg_type),
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let today = client
+        .minutes()
+        .today(&id("sh600000"), &OperationOptions::default())?;
+    assert_eq!(today.trading_date(), Some(TradingDate::new(2026, 11, 27)?));
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
 fn explicit_dates_do_not_resolve_current_date() -> Result<(), Box<dyn std::error::Error>> {
     let reads = Arc::new(AtomicUsize::new(0));
     let clock = Arc::new(ProbeClock(Arc::clone(&reads)));
@@ -265,7 +291,7 @@ fn auxiliary_float_bits_and_sparkline_identity_selector_are_preserved(
         matches!(aux.points()[0].values(), AuxValues::Volumes { previous, current, cumulative }
         if previous.to_bits() == 100.5_f32.to_bits()
             && current.to_bits() == 120.5_f32.to_bits()
-            && cumulative.to_bits() == 120.5_f32.to_bits())
+            && cumulative.to_bits() == 221.0_f32.to_bits())
     );
     assert_eq!(aux.meta().raw().unwrap().payloads().len(), 1);
 

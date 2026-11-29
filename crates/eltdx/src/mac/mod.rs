@@ -14,6 +14,7 @@ pub mod enums;
 pub mod ex_query;
 mod ex_services;
 pub mod fields;
+mod file_service;
 pub mod handshake;
 pub mod layout;
 mod market_data;

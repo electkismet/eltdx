@@ -807,6 +807,7 @@ impl TradeService {
         let mut pages = Vec::<Vec<TradeTick>>::new();
         let mut metas = Vec::<ResultMeta>::new();
         let mut price_base = None;
+        let mut data_date = date;
         loop {
             let (offset, count, purpose) = pager.prepare(context)?;
             let request = trade_request(id, query.date(), offset, count)?;
@@ -823,6 +824,13 @@ impl TradeService {
                 page_bytes = raw.response.data.clone();
                 self.executor.decode_received(context, raw)
             })?;
+            if pager.progress.pages() == 0 && query.date() == MarketDateChoice::Current {
+                data_date = super::session::trading_date_from_slot(
+                    engine,
+                    decoded.source.slot_id.get(),
+                    date,
+                )?;
+            }
             // Diagnostic omission does not erase the private no-progress evidence.
             let (wire_rows, base) = match &decoded.response {
                 CommandResponse::TodayTicks(page) => (&page.ticks, None),
@@ -864,7 +872,7 @@ impl TradeService {
                 &ranges,
                 "trades.page",
             )
-            .with_trading_date(date);
+            .with_trading_date(data_date);
             let mut ticks = Vec::new();
             ticks
                 .try_reserve(wire_rows.len())
@@ -910,7 +918,7 @@ impl TradeService {
                 let page = finish_page(
                     context,
                     id,
-                    date,
+                    data_date,
                     price_base,
                     start,
                     size,

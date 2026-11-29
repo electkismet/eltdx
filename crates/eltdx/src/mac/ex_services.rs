@@ -58,26 +58,7 @@ impl super::MacExClient {
         let mut context = self
             .inner
             .context(std::time::Instant::now(), "mac-ex.goods", options)?;
-        limits(
-            &mut context,
-            query.pages(),
-            self.config().max_operation_bytes().get(),
-        )?;
-        let lease = self.inner.session.lease(&context)?;
-        let mut budget = Budget::new(query.pages());
-        let snapshot = catalog::goods_snapshot(
-            &self.inner,
-            &context,
-            &lease,
-            query.market(),
-            query.pages(),
-            &mut budget,
-            false,
-        )?;
-        let page = catalog::page(&context, &snapshot, query.start(), query.count().get())?;
-        self.inner.session.record_meta(page.meta().clone())?;
-        context.check_boundary(TimeoutPhase::Aggregate)?;
-        lease.accept();
+        let page = goods_in_context(&self.inner, &mut context, query)?;
         context.finish()?;
         Ok(page)
     }
@@ -794,4 +775,32 @@ pub(crate) fn quote_list(
 }
 fn limit(message: &'static str) -> Error {
     Error::new(ErrorKind::LimitExceeded, message).with_context("domain", "mac-ex")
+}
+
+pub(crate) fn goods_in_context(
+    owner: &MacOwner,
+    context: &mut OperationContext,
+    query: &super::ex_query::GoodsQuery,
+) -> Result<PageResult<super::GoodsItem>> {
+    limits(
+        context,
+        query.pages(),
+        owner.config.max_operation_bytes().get(),
+    )?;
+    let lease = owner.session.lease(context)?;
+    let mut budget = Budget::new(query.pages());
+    let snapshot = catalog::goods_snapshot(
+        owner,
+        context,
+        &lease,
+        query.market(),
+        query.pages(),
+        &mut budget,
+        false,
+    )?;
+    let page = catalog::page(context, &snapshot, query.start(), query.count().get())?;
+    owner.session.record_meta(page.meta().clone())?;
+    context.check_boundary(TimeoutPhase::Aggregate)?;
+    lease.accept();
+    Ok(page)
 }

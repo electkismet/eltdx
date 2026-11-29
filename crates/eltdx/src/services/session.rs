@@ -160,6 +160,24 @@ fn date(value: eltdx_protocol::unit::DateParts) -> Option<TradingDate> {
         .ok()
         .and_then(|year| TradingDate::new(year, value.month, value.day).ok())
 }
+/// Use the trading-day fields recorded by this connection's handshake. The
+/// wall-clock fallback supports servers that omit both trading-day fields.
+pub(crate) fn trading_date_from_slot(
+    engine: &Engine,
+    slot: usize,
+    fallback: TradingDate,
+) -> Result<TradingDate> {
+    let (handshake, _) = engine.session_snapshot(slot).map_err(Error::from_runtime)?;
+    Ok(handshake
+        .and_then(|info| {
+            info.server_date_1
+                .and_then(date)
+                .into_iter()
+                .chain(info.server_date_2.and_then(date))
+                .max()
+        })
+        .unwrap_or(fallback))
+}
 fn unexpected() -> Error {
     Error::new(ErrorKind::Protocol, "unexpected HQ session response")
 }

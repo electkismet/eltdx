@@ -1,7 +1,7 @@
 //! Whole-file download on one existing owner/lease and exact source generation.
 //! A reported size is a hint: only the observed short/empty chunk proves EOF.
 use super::session::{self, MacOwner};
-use super::{commands, decode, DownloadFileQuery};
+use super::DownloadFileQuery;
 use crate::operation::{ChildPurpose, OperationContext};
 use crate::services::resource_legacy::DownloadCursor;
 use crate::types::{Diagnostic, DownloadCompletion, DownloadResult, EnrichmentStatus, ResultMeta};
@@ -15,6 +15,10 @@ pub(crate) fn file(
 ) -> Result<DownloadResult> {
     context.check_boundary(TimeoutPhase::Admission)?;
     let policy = query.options();
+    let service = super::file_service::FileService::select(
+        owner.config.endpoints(),
+        query.filename().as_str(),
+    );
     let start = policy.start_offset();
     if policy
         .expected_size()
@@ -40,13 +44,14 @@ pub(crate) fn file(
     let mut metas = Vec::new();
     let mut source = None;
     if expected.is_none() {
-        let request = commands::file_meta_request(query.filename().as_str(), 0)?;
+        let request = service.metadata_request(query.filename().as_str(), 0)?;
+        let command = request.command;
         let reply = owner.exchange_leased(
             context,
             &lease,
             owner.mac_work(request)?,
-            0x1215,
-            |body, _| session::decoded(decode::file_meta(&body)?, None, Vec::new()),
+            command,
+            move |body, _| session::decoded(service.metadata(&body)?, None, Vec::new()),
         )?;
         expected = Some(u64::from(reply.value.size()));
         source = Some(identity(owner, context, &reply.meta)?);
@@ -87,12 +92,9 @@ pub(crate) fn file(
         context.record_work(0, requested)?;
         data.try_reserve_exact(requested)
             .map_err(crate::services::allocation_error)?;
-        let request = commands::download_chunk_request(
-            query.filename().as_str(),
-            index,
-            offset,
-            requested_wire,
-        )?;
+        let request =
+            service.chunk_request(query.filename().as_str(), index, offset, requested_wire)?;
+        let command = request.command;
         let work = match source {
             Some(source) => owner.pinned_mac_work(request, source)?,
             None => owner.mac_work(request)?,
@@ -103,9 +105,10 @@ pub(crate) fn file(
             ChildPurpose::Page
         };
         let sponsor = context.sponsor();
-        let reply = owner.exchange_leased_with_purpose(context,&lease,work,0x1217,purpose,move |body,_| {
-            let chunk = decode::download_chunk_with(&body,requested_wire,|length| sponsor.record_bytes(length))?;
-            let ranges = if chunk.bytes().is_empty() { Vec::new() } else { vec![(8,8+chunk.bytes().len())] };
+        let reply = owner.exchange_leased_with_purpose(context,&lease,work,command,purpose,move |body,_| {
+            let chunk = service.chunk(&body,requested_wire,|length| sponsor.record_bytes(length))?;
+            let start = service.payload_start();
+            let ranges = if chunk.is_empty() { Vec::new() } else { vec![(start,start+chunk.len())] };
             session::decoded(chunk,None,ranges)
         }).inspect_err(|error| {
             // Preserve every accepted observation even if a later pinned read
@@ -125,7 +128,7 @@ pub(crate) fn file(
             .with_context("reason", "SourceChanged"));
         }
         source.get_or_insert(observed);
-        let chunk = reply.value.into_bytes();
+        let chunk = reply.value;
         let count = chunk.len();
         context.check_boundary(TimeoutPhase::Aggregate)?;
         data.extend_from_slice(&chunk);

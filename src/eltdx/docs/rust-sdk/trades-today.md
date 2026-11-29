@@ -63,3 +63,7 @@ let histories = service.collect_many(&[id.clone()], &query, &options)?;
 `ticks().items()` 读取明细。`time()`、`price()`、`volume()` 和 `side()` 分别提供时间、价格、数量和方向。用 `ticks().end()` 检查结束状态。
 
 [查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/services/struct.TradeService.html#method.page)
+
+## 当前交易日期
+
+当日请求优先使用响应连接在握手中提供的交易日期。周末返回周五行情时，日期仍标为周五。握手没有有效交易日期时使用客户端时钟日期。显式历史日期按查询参数保留。

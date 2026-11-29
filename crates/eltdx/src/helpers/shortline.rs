@@ -738,7 +738,26 @@ fn build_indicator(
     )
     .map(cny);
     let seal = seal_amount(snapshot);
-    if valid_amount(Some(snapshot.amount())).is_none() {
+    let mut quote_amount = snapshot.amount();
+    let code = eltdx_protocol::unit::NormalizedCode::parse(&snapshot.id().to_string())
+        .map_err(Error::from_protocol)?;
+    if quote_amount.unit() == AmountUnit::Unknown
+        && eltdx_protocol::commands::security::classify_security(code.market(), code.number())
+            == eltdx_protocol::commands::security::SecurityCategory::AShare
+    {
+        quote_amount = Amount::with_provenance(
+            quote_amount.value(),
+            AmountUnit::Cny,
+            ValueProvenance::WireRule,
+        );
+        meta = meta.with_diagnostic(state(
+            "hq.quotes",
+            "shortline.amount_unit",
+            EnrichmentStatus::Succeeded,
+            Some("A-share HQ turnover is denominated in CNY; applied to the seal ratio".to_owned()),
+        ));
+    }
+    if valid_amount(Some(quote_amount)).is_none() {
         meta = meta.with_diagnostic(state("hq.quotes", "shortline.seal_to_amount", EnrichmentStatus::Unavailable,
             Some("source amount lacks finite nonnegative CNY units; no currency assumption is applied".to_owned())));
     }
@@ -832,7 +851,7 @@ fn build_indicator(
         open_volume_ratio: fraction(divide(open_hands, average)),
         seal_to_amount: fraction(divide(
             seal_yuan,
-            amount_value(valid_amount(Some(snapshot.amount()))),
+            amount_value(valid_amount(Some(quote_amount))),
         )),
         board_text,
         ladder_level,
@@ -1162,6 +1181,16 @@ mod source_cases {
         }
     }
     fn quote(last: f64, high: f64, bid: f64, hand: f64, unit: QuantityUnit) -> FullQuote {
+        quote_with_amount_unit(last, high, bid, hand, unit, AmountUnit::Cny)
+    }
+    fn quote_with_amount_unit(
+        last: f64,
+        high: f64,
+        bid: f64,
+        hand: f64,
+        unit: QuantityUnit,
+        amount_unit: AmountUnit,
+    ) -> FullQuote {
         let price = Price::from_f64(last);
         let volume = Quantity::new(NumericValue::F64(hand), unit);
         FullQuote {
@@ -1179,7 +1208,7 @@ mod source_cases {
                 volume,
                 volume,
                 volume,
-                cny(5000.0),
+                Amount::new(NumericValue::F64(5000.0), amount_unit),
                 cny(1000.0),
                 vec![QuoteLevel::new(Price::from_f64(bid), volume)],
                 Vec::new(),
@@ -1322,6 +1351,63 @@ mod source_cases {
             align_stat2(None, date(16), date(13)).alignment,
             StatsAlignment::RowMissing
         );
+    }
+
+    #[test]
+    fn a_share_seal_ratio_uses_the_verified_cny_quote_amount() {
+        let row = build_indicator(
+            quote_with_amount_unit(
+                10.0,
+                10.0,
+                10.0,
+                2.0,
+                QuantityUnit::Lots,
+                AmountUnit::Unknown,
+            ),
+            None,
+            None,
+            None,
+            None,
+            None,
+            date(16),
+            date(13),
+            None,
+            None,
+            ResultMeta::default(),
+            || Ok(()),
+        )
+        .unwrap();
+        assert_eq!(row.seal_to_amount().unwrap().value().as_f64(), 0.4);
+        assert!(row
+            .meta()
+            .diagnostics()
+            .iter()
+            .any(|item| item.stage() == "shortline.amount_unit"));
+    }
+
+    #[test]
+    fn explicit_foreign_currency_is_not_used_as_cny_turnover() {
+        let row = build_indicator(
+            quote_with_amount_unit(10.0, 10.0, 10.0, 2.0, QuantityUnit::Lots, AmountUnit::Hkd),
+            None,
+            None,
+            None,
+            None,
+            None,
+            date(16),
+            date(13),
+            None,
+            None,
+            ResultMeta::default(),
+            || Ok(()),
+        )
+        .unwrap();
+        assert!(row.seal_to_amount().is_none());
+        assert!(!row
+            .meta()
+            .diagnostics()
+            .iter()
+            .any(|item| item.stage() == "shortline.amount_unit"));
     }
 
     #[test]

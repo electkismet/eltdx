@@ -68,6 +68,31 @@ fn payload(request: &RequestFrame, rows: &[(u16, i64, i64, i64)]) -> Vec<u8> {
 }
 
 #[test]
+fn current_trades_use_the_server_trading_date() -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start_all(|request| match request.msg_type {
+        0x000d => {
+            let mut body = vec![0; 189];
+            body[42..46].copy_from_slice(&20261127_u32.to_le_bytes());
+            body[50..54].copy_from_slice(&20261127_u32.to_le_bytes());
+            body
+        }
+        0x0fc5 => payload(request, &[(565, 1234, 0, 0)]),
+        other => panic!("unexpected command {other:#x}"),
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let page = client
+        .trades()
+        .page(&id(), &TradeQuery::new(), &OperationOptions::default())?;
+    assert_eq!(page.trading_date(), Some(TradingDate::new(2026, 11, 27)?));
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
 fn collect_keeps_page_local_order_absolute_indices_late_trades_and_raw_ranges(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let seen = Arc::new(Mutex::new(Vec::new()));

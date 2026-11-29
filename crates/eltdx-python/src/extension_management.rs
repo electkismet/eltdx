@@ -2,7 +2,62 @@
 //! Python adapters; selection, retry and publication policy live here.
 use crate::f10_request::builtin;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList, PySet, PyTuple};
+use pyo3::types::{PyBytes, PyDict, PyList, PySet, PyTuple};
+
+enum StockFileRequest {
+    Meta(eltdx_protocol::commands::resources::BlockMetaRequest),
+    Chunk(eltdx_protocol::commands::resources::FileContentRequest),
+}
+
+#[pyclass]
+struct StockFileCommand {
+    request: StockFileRequest,
+    module: Py<PyAny>,
+}
+
+#[pymethods]
+impl StockFileCommand {
+    fn build_request<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let frame = match &self.request {
+            StockFileRequest::Meta(request) => request.frame(0),
+            StockFileRequest::Chunk(request) => request.frame(0),
+        };
+        let packet = frame
+            .encode()
+            .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))?;
+        Ok(PyBytes::new(py, &packet))
+    }
+
+    fn parse_response<'py>(&self, py: Python<'py>, body: &[u8]) -> PyResult<Py<PyAny>> {
+        use eltdx_protocol::commands::resources::{
+            parse_block_meta_payload, parse_file_content_payload,
+        };
+        let protocol_error = |error: eltdx_protocol::error::ProtocolError| match py
+            .import("eltdx.exceptions")
+            .and_then(|module| module.getattr("ProtocolError"))
+            .and_then(|kind| kind.call1((error.to_string(),)))
+        {
+            Ok(value) => PyErr::from_value(value),
+            Err(error) => error,
+        };
+        match &self.request {
+            StockFileRequest::Meta(_) => {
+                let meta = parse_block_meta_payload(body).map_err(protocol_error)?;
+                Ok(self
+                    .module
+                    .bind(py)
+                    .getattr("FileMeta")?
+                    .call1((0, meta.size, body[4] as i8, meta.md5))?
+                    .unbind())
+            }
+            StockFileRequest::Chunk(request) => {
+                let chunk =
+                    parse_file_content_payload(body, request.clone()).map_err(protocol_error)?;
+                Ok(PyBytes::new(py, &chunk.content).into_any().unbind())
+            }
+        }
+    }
+}
 
 fn error(module: &Bound<'_, PyAny>, kind: &str, text: &str) -> PyResult<PyErr> {
     Ok(PyErr::from_value(builtin(module, kind)?.call1((text,))?))
@@ -820,6 +875,69 @@ pub fn extension_client_execute<'py>(
     }
     if domain == "mac" {
         assert_conn(&client, &module, assert_enabled)?;
+        if client.getattr("_port")?.eq(7709)? && command.hasattr("MSG_ID")? {
+            let opcode = command.getattr("MSG_ID")?;
+            if opcode.eq(0x1215)? || opcode.eq(0x1217)? {
+                let filename: String = command.getattr("filename")?.extract()?;
+                if filename.is_ascii() && filename.len() <= 40 {
+                    use eltdx_protocol::commands::resources::{
+                        BlockMetaRequest, FileContentRequest,
+                    };
+                    let request = if opcode.eq(0x1215)? {
+                        StockFileRequest::Meta(BlockMetaRequest::new(&filename).map_err(
+                            |error| pyo3::exceptions::PyValueError::new_err(error.to_string()),
+                        )?)
+                    } else {
+                        StockFileRequest::Chunk(
+                            FileContentRequest::new(
+                                &filename,
+                                command.getattr("offset")?.extract()?,
+                                command.getattr("size")?.extract()?,
+                            )
+                            .map_err(|error| {
+                                pyo3::exceptions::PyValueError::new_err(error.to_string())
+                            })?,
+                        )
+                    };
+                    let adapted = Py::new(
+                        py,
+                        StockFileCommand {
+                            request,
+                            module: module.clone().unbind(),
+                        },
+                    )?;
+                    return Ok(module
+                        .getattr("_native_execute_attempt")?
+                        .call1((&client, domain, adapted))?
+                        .get_item(1)?
+                        .unbind());
+                }
+            }
+        }
+        if client.getattr("_port")?.eq(7709)?
+            && command.hasattr("MSG_ID")?
+            && command.getattr("MSG_ID")?.eq(0x2562)?
+        {
+            let kwargs = PyDict::new(py);
+            kwargs.set_item("port", 7727)?;
+            kwargs.set_item("timeout", client.getattr("_timeout")?)?;
+            let catalog = py
+                .import("eltdx.ex.mac_client")?
+                .getattr("MacExClient")?
+                .call((), Some(&kwargs))?;
+            let result = catalog.call_method1(
+                "goods_list",
+                (
+                    command.getattr("market")?,
+                    command.getattr("start")?,
+                    command.getattr("count")?,
+                ),
+            );
+            let closed = catalog.call_method0("close");
+            let result = result?;
+            closed?;
+            return Ok(result.unbind());
+        }
     }
     if domain != "ex" {
         return Ok(module

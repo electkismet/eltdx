@@ -212,16 +212,19 @@ pub enum AuxValues {
         sell_commission: i64,
     },
     Volumes {
+        /// 上一交易日截至该分钟的累计成交量。
         #[cfg_attr(
             feature = "serde",
             serde(serialize_with = "crate::types::numeric::serialize_finite_f32")
         )]
         previous: f32,
+        /// 当前交易日截至该分钟的累计成交量。
         #[cfg_attr(
             feature = "serde",
             serde(serialize_with = "crate::types::numeric::serialize_finite_f32")
         )]
         current: f32,
+        /// 两条累计成交量序列之和，与 Python 的 `cumulative_volume` 一致。
         #[cfg_attr(
             feature = "serde",
             serde(serialize_with = "crate::types::numeric::serialize_finite_f32")

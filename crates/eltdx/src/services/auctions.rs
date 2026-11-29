@@ -152,6 +152,11 @@ impl AuctionService {
                 "auction request returned a different response kind",
             ));
         };
+        let date = if query.date() == MarketDateChoice::Current {
+            super::session::trading_date_from_slot(&engine, decoded.source.slot_id.get(), date)?
+        } else {
+            date
+        };
         if response.points.len() > DEFAULT_AUCTION_LIMIT as usize {
             return Err(Error::new(
                 ErrorKind::Protocol,

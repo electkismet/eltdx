@@ -7,11 +7,11 @@ hide:
 
 # MAC 商品列表
 
-向当前 MAC 主机请求扩展商品列表。2026-11-29 在三台默认 A 股 7709 主机上实测持续超时。扩展市场商品目录应使用 MacExClient 连接 7727。
+分页读取扩展市场商品列表。默认 7709 股票连接会自动通过内置 MAC-EX 商品服务器的 7727 端口读取目录。股票主机地址与商品服务器地址分别选择。自定义非 7709 连接继续使用原连接。
 
 | 客户端 | 端口 | 协议 / 实现 | 返回类型 |
 | --- | --- | --- | --- |
-| MacClient | 7709 | 0x2562 | `list[GoodsItem]` |
+| MacClient | 默认自动转至商品服务 7727 | 0x2562 | `list[GoodsItem]` |
 
 ## 调用签名
 
@@ -29,19 +29,19 @@ MacClient.get_goods_list(market: int, start: int=0, count: int=600) -> list[Good
 
 ## 使用示例
 
-以下示例使用已联网验证的扩展市场入口。原 get_goods_list 仍向当前连接发送 0x2562，需由服务器提供该服务。
+2026-11-29 已通过以下原有入口取回有效商品目录。
 
 ```python
-from eltdx.ex import MacExClient
+from eltdx.mac import MacClient
 
-with MacExClient() as client:
-    result = client.goods_list(47, start=0, count=100)
+with MacClient() as client:
+    result = client.get_goods_list(47, start=0, count=100)
     print(result)
 ```
 
 ## 分页、单位与限制
 
-本方法是单页，不会像 MacExClient.goods_list 一样回退到 EX 元数据。协议 count 最大 1000；主机可能不服务该市场而返回空。GoodsItem.name 在此协议通常存商品代码，code 是三个浮点协议字段，不应当作证券代码字符串。需要代码和中文名称成对数据时优先使用 MAC-EX instruments。
+默认 7709 路径复用 MacExClient 的商品目录及 EX 元数据回退。自定义端口使用原 MAC 单页命令。协议 count 最大 1000；主机可能不服务该市场而返回空。GoodsItem.name 在此协议通常存商品代码，code 是三个浮点协议字段，不应当作证券代码字符串。需要代码和中文名称成对数据时优先使用 MAC-EX instruments。
 
 ## 返回字段
 

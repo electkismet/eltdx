@@ -320,7 +320,7 @@ with MacClient() as client:
 | [`get_auction`](extended/mac-get_auction.md) | 集合竞价 |
 | [`get_unusual`](extended/mac-get_unusual.md) | 盘口异动 |
 | [`get_server_info`](extended/mac-get_server_info.md) / [`get_kline_offset`](extended/mac-get_kline_offset.md) / [`get_file_meta`](extended/mac-get_file_meta.md) / [`download_file`](extended/mac-download_file.md) / [`download_file_chunk`](extended/mac-download_file_chunk.md) | 服务器信息、K 线偏移、文件查询与下载 |
-| [`get_goods_list(market, start, count)`](extended/mac-get_goods_list.md) | 商品列表（0x2562，多数主站返回空） |
+| [`get_goods_list(market, start, count)`](extended/mac-get_goods_list.md) | 商品列表（默认股票连接自动转至 7727 商品服务） |
 
 `mac/adjust.py` 提供本地前复权兜底：当服务端复权价格非正或非有限，且配置 xdxr_provider、重算结果有效时，用「不复权 K 线 + XDXR」重算前复权；未配置或重算无效时保留原结果（`apply_forward_adjust` / `compute_forward_factor` / `has_bad_prices`）。
 

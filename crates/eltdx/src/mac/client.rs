@@ -708,12 +708,21 @@ impl MacClient {
         let context = self
             .inner
             .context(Instant::now(), "mac.file_meta", options)?;
-        let request = commands::file_meta_request(query.filename().as_str(), query.offset())?;
+        let service = if query.offset() == 0 {
+            super::file_service::FileService::select(
+                self.config.endpoints(),
+                query.filename().as_str(),
+            )
+        } else {
+            super::file_service::FileService::Mac
+        };
+        let request = service.metadata_request(query.filename().as_str(), query.offset())?;
+        let command = request.command;
         let reply = self.inner.exchange(
             &context,
             self.inner.mac_work(request)?,
-            0x1215,
-            |body, _| session::decoded(decode::file_meta(&body)?, None, Vec::new()),
+            command,
+            move |body, _| session::decoded(service.metadata(&body)?, None, Vec::new()),
         )?;
         context.finish()?;
         Ok(reply.value)
@@ -727,19 +736,23 @@ impl MacClient {
             .inner
             .context(Instant::now(), "mac.download_chunk", options)?;
         let size = query.size().get();
-        let request = commands::download_chunk_request(
+        let service = super::file_service::FileService::select(
+            self.config.endpoints(),
+            query.filename().as_str(),
+        );
+        let request = service.chunk_request(
             query.filename().as_str(),
             query.index().get(),
             query.offset(),
             size,
         )?;
+        let command = request.command;
         let reply = self.inner.exchange(
             &context,
             self.inner.mac_work(request)?,
-            0x1217,
+            command,
             move |body, _| {
-                let chunk = decode::download_chunk(&body, size)?;
-                session::decoded(chunk.into_bytes(), None, Vec::new())
+                session::decoded(service.chunk(&body, size, |_| Ok(()))?, None, Vec::new())
             },
         )?;
         context.finish()?;
@@ -750,7 +763,17 @@ impl MacClient {
         query: &GoodsQuery,
         options: &OperationOptions,
     ) -> Result<super::PageResult<GoodsItem>> {
-        let context = self.inner.context(Instant::now(), "mac.goods", options)?;
+        let mut context = self.inner.context(Instant::now(), "mac.goods", options)?;
+        if let Some(owner) = self.inner.goods_owner()? {
+            let query = super::ex_query::GoodsQuery::new(crate::ex::ExMarketId::new(u32::from(
+                query.market().get(),
+            ))?)
+            .with_start(query.start())?
+            .with_count(query.count().get())?;
+            let page = super::ex_services::goods_in_context(&owner, &mut context, &query)?;
+            context.finish()?;
+            return Ok(page);
+        }
         let requested = u16::try_from(query.count().get())
             .map_err(|_| super::query::invalid("MAC goods count exceeds wire range"))?;
         let request = commands::goods_request(query.market(), query.start(), u32::from(requested))?;

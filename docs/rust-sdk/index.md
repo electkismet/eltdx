@@ -48,6 +48,36 @@ fn main() -> Result<()> {
 
 ## API 参考
 
+### 与 Python 返回字段的对应关系
+
+Python 的平铺字段在 Rust 中可能位于结构化对象内。对比时同时检查数值、单位和数据日期。
+
+| Python 字段或操作 | Rust 读取方式与含义 |
+| --- | --- |
+| 行情价格、成交额、成交量 | 从结果记录读取 `Price`、`Amount`、`Quantity`，用 `value()` 取数值，同时检查 `unit()`。 |
+| 财务原始字段 | `FinanceRecord` 按 `FinanceField` 读取，股数和金额已标明单位。Python 部分字段使用万股或千元。 |
+| 分时成交量对比 | `AuxValues::Volumes` 的 `previous`、`current` 为两日各自累计量，`cumulative` 为两者之和。 |
+| 当日数据的日期与时刻 | 结果的 `trading_date()` 和记录的时间分别读取。当前分时、成交、竞价优先使用服务端交易日期。 |
+| `record_hex`、`tail_raw`、价格差分等原始字段 | 查询时开启 `RawPolicy::RetainPayload`，通过结果元信息 `meta().raw()` 的 `payloads()`、`row_ranges()` 定位报文。EX 记录还可通过 `record_raw()` 读取。 |
+| F10 表格与原始单元格 | `result_sets()` 遍历表，`columns()`、`rows()`、`cells()` 读取列和单元格。列序号可区分重复列名。 |
+| 文件完整下载 | `DownloadResult.data` 为内容，`completion` 表示完整性，`next_offset` 为续读位置。只接受完整文件时使用 `download_complete()`。 |
+
+保留原始报文的查询方式如下。`RetainWire` 还会保留压缩帧和帧头，适用于协议排查。
+
+```rust
+let options = OperationOptions::default().with_raw(eltdx::RawPolicy::RetainPayload);
+let quotes = client.quotes().snapshots(&[id], &options)?;
+if let Some(raw) = quotes.meta().raw() {
+    println!("报文数 {}，记录范围 {:?}", raw.payloads().len(), raw.row_ranges());
+}
+```
+
+服务端未提供的值在 Rust 中可能为 `None`。例如 MAC 分时的动量、部分资金流入流出项，以及缺少有效统计日期的自由流通股本。Python 兼容字段可能保留 `0` 或旧值。计算前应检查缺失值及 `meta().diagnostics()`。
+
+组合五档盘口时，业务金额取补充盘口的金额。主快照的原始开盘金额字段保留在自身来源中，因此 `open_amount_raw` 可能与 Python 平铺对象中的五档原始值不同。需要复核时同时检查主快照和补充盘口的报文。
+
+F10 排名和服务端时间会随请求变化。比较两次联网结果时，记录请求时刻、证券代码和列名，按同一条记录对应比较。
+
 - 读取本地日线、分钟线、板块、股本权息或专业财报。[本地行情文件和专业财报](local-files-and-reports.md)
 
 - 按功能或协议搜索 Rust 方法、参数和返回类型。[Rust 接口目录](../index.md?lang=rust)

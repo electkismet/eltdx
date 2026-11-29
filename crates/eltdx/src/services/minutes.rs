@@ -333,7 +333,7 @@ impl MinuteService {
                     AuxValues::Volumes {
                         previous: *previous_day_cumulative_volume,
                         current: *current_day_cumulative_volume,
-                        cumulative: *current_day_cumulative_volume,
+                        cumulative: previous_day_cumulative_volume + current_day_cumulative_volume,
                     },
                 ),
             };
@@ -484,7 +484,15 @@ impl MinuteService {
             std::slice::from_ref(&command),
         )?;
         let decoded = self.fetch(&context, command, ChildPurpose::Required)?;
-        let (series, _) = project_minutes(&context, &self.config, &metadata, id, mode, &decoded)?;
+        let (series, _) = project_minutes(
+            &context,
+            &self.config,
+            &metadata,
+            id,
+            mode,
+            &decoded,
+            &self.engine,
+        )?;
         context.record_work(series.points().len(), 0)?;
         context.check_boundary(TimeoutPhase::Aggregate)?;
         context.finish()?;
@@ -539,8 +547,15 @@ impl MinuteService {
                 ChildPurpose::Page
             };
             let decoded = self.fetch(&context, request, purpose)?;
-            let (series, meta) =
-                project_minutes(&context, &self.config, &metadata, id, mode, &decoded)?;
+            let (series, meta) = project_minutes(
+                &context,
+                &self.config,
+                &metadata,
+                id,
+                mode,
+                &decoded,
+                &self.engine,
+            )?;
             context.record_work(series.points().len(), 0)?;
             metas.push(meta);
             items.push(BatchItem::new(
@@ -620,6 +635,7 @@ fn project_minutes(
     id: &SecurityId,
     mode: MinuteMode,
     decoded: &DecodedReply,
+    engine: &eltdx_runtime::engine::Engine,
 ) -> Result<(MinuteSeries, ResultMeta)> {
     let precision = metadata.require_precision(id)?;
     let provenance = precision.provenance();
@@ -627,6 +643,8 @@ fn project_minutes(
     let mut points = Vec::new();
     let (previous_close, open, ranges) = match (&decoded.response, mode) {
         (CommandResponse::TodayIntraday(response), MinuteMode::Today(date)) => {
+            let date =
+                super::session::trading_date_from_slot(engine, decoded.source.slot_id.get(), date)?;
             points
                 .try_reserve(response.points.len())
                 .map_err(allocation_error)?;

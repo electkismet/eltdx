@@ -2209,11 +2209,12 @@ window.ELTDX_CATALOG = {
       "aliases": [
         "MacClient",
         "0x1215",
-        "get_file_meta"
+        "get_file_meta",
+        "0x02c5"
       ],
-      "protocol": "0x1215 / 7709",
+      "protocol": "0x02c5 / 7709；其他连接 0x1215",
       "kind": "同步客户端 / 协议接口",
-      "summary": "查询远端文件的偏移、大小、标志和哈希信息。",
+      "summary": "查询文件大小与摘要，默认股票连接自动使用普通文件服务。",
       "return_model": "FileMeta",
       "doc": "extended/mac-get_file_meta.md"
     },
@@ -2226,11 +2227,12 @@ window.ELTDX_CATALOG = {
       "aliases": [
         "MacClient",
         "0x1217",
-        "download_file_chunk"
+        "download_file_chunk",
+        "0x06b9"
       ],
-      "protocol": "0x1217 / 7709",
+      "protocol": "0x06b9 / 7709；其他连接 0x1217",
       "kind": "同步客户端 / 协议接口",
-      "summary": "下载远端文件的一段原始字节。",
+      "summary": "下载远端文件的一段字节，默认股票连接使用普通文件服务。",
       "return_model": "bytes",
       "doc": "extended/mac-download_file_chunk.md"
     },
@@ -2243,11 +2245,12 @@ window.ELTDX_CATALOG = {
       "aliases": [
         "MacClient",
         "0x1215 + 0x1217",
-        "download_file"
+        "download_file",
+        "0x02c5 + 0x06b9"
       ],
-      "protocol": "0x1215 + 0x1217 / 7709",
+      "protocol": "0x02c5 + 0x06b9 / 7709",
       "kind": "同步客户端 / 协议接口",
-      "summary": "查询长度后循环下载，并在内存中拼接文件。",
+      "summary": "查询长度后分片下载文件，默认股票连接使用普通文件服务。",
       "return_model": "bytearray",
       "doc": "extended/mac-download_file.md"
     },
@@ -2260,11 +2263,12 @@ window.ELTDX_CATALOG = {
       "aliases": [
         "MacClient",
         "0x2562",
-        "get_goods_list"
+        "get_goods_list",
+        "7727"
       ],
-      "protocol": "0x2562 / 7709",
+      "protocol": "0x2562 / 自动选择商品服务 7727",
       "kind": "同步客户端 / 协议接口",
-      "summary": "向当前 MAC 主机请求扩展商品列表；默认 A 股主机实测超时，扩展商品请用 MacExClient.goods_list。",
+      "summary": "默认股票连接自动通过内置 MAC-EX 商品服务器读取目录。",
       "return_model": "list[GoodsItem]",
       "doc": "extended/mac-get_goods_list.md"
     },
