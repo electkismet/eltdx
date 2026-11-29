@@ -277,49 +277,74 @@ pub(crate) fn instruments(
         let query = crate::ex::InstrumentsQuery::new(offset).with_count(requested)?;
         let request = ex_commands::instruments_request(&query);
         let sponsor = context.sponsor();
-        let reply = owner.exchange_leased_with_purpose(
-            context,
-            lease,
-            encoded(request.wire().clone(), Some(&source)),
-            request.command(),
-            ChildPurpose::Page,
-            move |body, _| {
-                let prefix = body
-                    .get(..6)
-                    .ok_or_else(|| protocol("EX directory page lacks its prefix"))?;
-                let observed_offset = u32::from_le_bytes(
-                    prefix[..4]
-                        .try_into()
-                        .map_err(|_| protocol("invalid EX directory offset"))?,
-                );
-                let observed_count = u16::from_le_bytes([prefix[4], prefix[5]]);
-                if observed_offset != offset || u32::from(observed_count) > requested {
-                    return Err(protocol(
-                        "EX directory page offset/count differs from its request",
-                    ));
-                }
-                let charge = usize::from(observed_count)
-                    .checked_mul(
-                        std::mem::size_of::<InstrumentInfo>()
-                            + 35 * 6
-                            + std::mem::size_of::<(usize, usize)>()
-                            + 3 * (std::mem::size_of::<Diagnostic>() + 256),
-                    )
-                    .ok_or_else(|| limit("directory decode allocation overflows"))?;
-                sponsor.record_bytes(charge)?;
-                let decoded = ex_commands::decode_instruments(body)?;
-                if decoded.response_offset() != Some(offset)
-                    || decoded
-                        .wire_row_count()
-                        .is_none_or(|count| u32::from(count) > requested)
-                {
-                    return Err(protocol(
-                        "EX directory page offset/count differs from its request",
-                    ));
-                }
-                Ok(decoded)
-            },
-        )?;
+        let reply =
+            owner.exchange_leased_with_purpose(
+                context,
+                lease,
+                encoded(request.wire().clone(), Some(&source)),
+                request.command(),
+                ChildPurpose::Page,
+                move |body, _| {
+                    let prefix = body
+                        .get(..6)
+                        .ok_or_else(|| protocol("EX directory page lacks its prefix"))?;
+                    let observed_offset = u32::from_le_bytes(
+                        prefix[..4]
+                            .try_into()
+                            .map_err(|_| protocol("invalid EX directory offset"))?,
+                    );
+                    let observed_count = u16::from_le_bytes([prefix[4], prefix[5]]);
+                    if observed_offset != offset || u32::from(observed_count) > requested {
+                        return Err(protocol(
+                            "EX directory page offset/count differs from its request",
+                        ));
+                    }
+                    let records = body
+                        .get(6..)
+                        .filter(|records| records.len() == usize::from(observed_count) * 64)
+                        .ok_or_else(|| protocol("EX directory page has incomplete records"))?;
+                    let mut replacements = 0_usize;
+                    for row in records.chunks_exact(64) {
+                        for field in [&row[5..14], &row[14..31], &row[31..40]] {
+                            let length = field
+                                .iter()
+                                .rposition(|byte| *byte != 0)
+                                .map_or(0, |last| last + 1);
+                            // Preflight text using stack storage before reserving heap
+                            // allocations. Valid strings allocate no diagnostics.
+                            let mut buffer = [0; 128];
+                            let (_, _, _, replaced) = encoding_rs::GBK
+                                .new_decoder()
+                                .decode_to_utf8(&field[..length], &mut buffer, true);
+                            replacements += usize::from(replaced);
+                        }
+                    }
+                    let charge = usize::from(observed_count)
+                        .checked_mul(
+                            std::mem::size_of::<InstrumentInfo>()
+                                + 35 * 6
+                                + std::mem::size_of::<(usize, usize)>(),
+                        )
+                        .and_then(|base| {
+                            base.checked_add(
+                                replacements * (4 * std::mem::size_of::<Diagnostic>() + 256),
+                            )
+                        })
+                        .ok_or_else(|| limit("directory decode allocation overflows"))?;
+                    sponsor.record_bytes(charge)?;
+                    let decoded = ex_commands::decode_instruments(body)?;
+                    if decoded.response_offset() != Some(offset)
+                        || decoded
+                            .wire_row_count()
+                            .is_none_or(|count| u32::from(count) > requested)
+                    {
+                        return Err(protocol(
+                            "EX directory page offset/count differs from its request",
+                        ));
+                    }
+                    Ok(decoded)
+                },
+            )?;
         let observed = accepted_key(owner, context, market, CatalogKind::ExInstruments, &reply)?;
         if observed != source {
             return Err(source_changed());

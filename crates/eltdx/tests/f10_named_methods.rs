@@ -92,7 +92,12 @@ fn international_cases() -> eltdx::Result<Vec<Case>> {
         case!(hk_pepb_band, HkPepbBandQuery::new(hk()?)),
         case!(hk_valuation, HkValuationQuery::new(hk()?)),
         case!(hk_price_chart, HkPriceChartQuery::new(hk()?)),
-        case!(hk_analyst_forecast, HkAnalystForecastQuery::new(hk()?)),
+        case!(
+            hk_analyst_forecast,
+            HkAnalystForecastQuery::new(hk()?)
+                .with_start(Some(TradingDate::new(2024, 1, 1)?))?
+                .with_end(Some(TradingDate::new(2024, 7, 1)?))?
+        ),
         case!(sb_name, SbNameQuery::new(sb()?)),
         case!(sb_profile, SbProfileQuery::new(sb()?)),
         case!(sb_tips, SbTipsQuery::new(sb()?)),

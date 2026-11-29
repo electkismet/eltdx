@@ -1,5 +1,4 @@
-//! Legacy shortline price rules intentionally differ from the strict SDK's
-//! evidence-based policy registry. Shared state decisions require known limits.
+//! Shortline price rules using the quote's requested trading date.
 use crate::helper_numeric::callback;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
@@ -13,40 +12,25 @@ fn get<'py>(value: &Bound<'py, PyAny>, name: &str) -> PyResult<Bound<'py, PyAny>
 }
 
 #[pyfunction]
+#[pyo3(signature = (code, name, trade_date=None))]
 pub fn shortline_limit_ratio(
     py: Python<'_>,
     code: Bound<'_, PyAny>,
     name: Bound<'_, PyAny>,
+    trade_date: Option<Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
-    let name = if name.is_truthy()? {
-        name
+    let upper = if name.is_truthy()? {
+        name.str()?.call_method0("strip")?.call_method0("upper")?
     } else {
         "".into_pyobject(py)?.into_any()
     };
-    let name = name.str()?.call_method0("strip")?.call_method0("upper")?;
-    if name
+    if upper
         .call_method1("startswith", (("N", "C"),))?
         .is_truthy()?
     {
         return Ok(py.None());
     }
-    if name
-        .call_method1("startswith", (("ST", "*ST", "SST", "S*ST"),))?
-        .is_truthy()?
-    {
-        return Ok(5.0_f64.into_pyobject(py)?.into_any().unbind());
-    }
-    let symbol = code.get_item(pyo3::types::PySlice::new(py, 2, isize::MAX, 1))?;
-    let value: f64 = if code.call_method1("startswith", ("bj",))?.is_truthy()? {
-        30.0
-    } else if code.call_method1("startswith", ("sh688",))?.is_truthy()?
-        || (code.call_method1("startswith", ("sz",))?.is_truthy()?
-            && symbol.call_method1("startswith", ("30",))?.is_truthy()?)
-    {
-        20.0
-    } else {
-        10.0
-    };
+    let value = crate::helper_daily::limit_ratio(py, &code, Some(&name), trade_date.as_ref(), 5.0)?;
     Ok(value.into_pyobject(py)?.into_any().unbind())
 }
 
@@ -75,17 +59,20 @@ pub fn shortline_price_compare(
 }
 
 #[pyfunction]
+#[pyo3(signature = (code, quote, name, scope, trade_date=None))]
 pub fn shortline_limit_status(
     py: Python<'_>,
     code: Bound<'_, PyAny>,
     quote: Bound<'_, PyAny>,
     name: Bound<'_, PyAny>,
     scope: Bound<'_, PyDict>,
+    trade_date: Option<Bound<'_, PyAny>>,
 ) -> PyResult<&'static str> {
     if quote.is_none() {
         return Ok("unknown");
     }
-    let ratio = callback(&scope, "_price_limit_ratio")?.call1((code, name))?;
+    let date = trade_date.unwrap_or_else(|| py.None().into_bound(py));
+    let ratio = callback(&scope, "_price_limit_ratio")?.call1((code, name, date))?;
     if ratio.is_none() {
         return Ok("none");
     }

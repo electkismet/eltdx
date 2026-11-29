@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import date
 from types import SimpleNamespace
 
 import pytest
@@ -700,22 +701,21 @@ def test_f10_index_valuation_keeps_dynamic_selector_and_trimmed_dates():
         "CWServ.qhf9_gz_zsgz_custom", "1", "000300", "20250102", "20260304")
 
 
-def test_f10_forecast_preserves_leap_day_default_error(monkeypatch):
-    from datetime import date
-
-    today = date(2024, 2, 29)
-    with pytest.raises(ValueError) as expected:
-        today.replace(year=today.year - 1)
-
+@pytest.mark.parametrize("today,expected_start", [
+    (date(2024, 2, 29), "20230301"),
+    (date(2024, 7, 1), "20230702"),
+])
+def test_f10_forecast_defaults_to_365_days_across_leap_year(monkeypatch, today, expected_start):
     class Date:
         @staticmethod
         def today():
             return today
 
     monkeypatch.setattr(f10, "date", Date)
-    with pytest.raises(ValueError) as actual:
-        f10.F10Client().hk_analyst_forecast("700")
-    assert actual.value.args == expected.value.args
+    client = f10.F10Client()
+    client.params = lambda *args: args
+    assert client.hk_analyst_forecast("700") == (
+        "CWServ.skef10_hk_sdfx_fxysyfx", "00700", expected_start, today.strftime("%Y%m%d"))
 
 
 def test_f10_forecast_explicit_start_only_defaults_end(monkeypatch):
@@ -1284,6 +1284,60 @@ def test_f10_board_collection_deduplicates_records_and_stops_without_progress():
     assert result.count == 2
     assert result.rows[0].report_period == "period"
     assert result.rows[1].report_period == "other-period"
+
+
+@pytest.mark.parametrize("capped", [False, True])
+@pytest.mark.parametrize("page_size", [2, 5])
+def test_f10_board_collection_refetches_one_complete_snapshot(capped, page_size):
+    calls = []
+    rows = tuple({"N001": code, "N003": "annual"} for code in ("600000", "000001", "600001", "000002"))
+
+    class Client(f10.F10Client):
+        def market_report(self, code, section, *, page, page_size):
+            calls.append((page, page_size))
+            batch = rows[:2] if len(calls) == 1 or (capped and len(calls) == 2) else (
+                rows[2:] if capped else rows)
+            return SimpleNamespace(first_table=SimpleNamespace(rows=batch),
+                                   result_sets=(SimpleNamespace(key="total", rows=({"zs": 4},)),))
+
+    result = Client().board_members("880501", page_size=page_size)
+    assert calls == ([(1, page_size), (1, 4), (2, 2)] if capped else [(1, page_size), (1, 4)])
+    assert result.total == result.count == 4
+    assert tuple(row.code for row in result.rows) == ("600000", "000001", "600001", "000002")
+
+
+@pytest.mark.parametrize("case", ["short", "duplicates", "limit", "no_progress"])
+def test_f10_board_collection_rejects_known_incomplete_data(case):
+    calls = []
+    rows = ({"N001": "600000"}, {"N001": "000001"})
+
+    class Client(f10.F10Client):
+        def market_report(self, code, section, *, page, page_size):
+            calls.append((page, page_size))
+            batch = rows
+            if len(calls) > 1:
+                batch = {"short": (), "duplicates": rows + rows,
+                         "limit": (), "no_progress": rows}[case]
+            return SimpleNamespace(first_table=SimpleNamespace(rows=batch),
+                                   result_sets=(SimpleNamespace(key="total", rows=({"zs": 5001 if case == "limit" else 4},)),))
+
+    with pytest.raises(RuntimeError, match="(?i)board.*(incomplete|limit)"):
+        Client().board_members("880501", page_size=2, max_pages=3)
+    assert len(calls) <= 3
+
+
+def test_f10_board_requested_page_does_not_refetch_snapshot():
+    calls = []
+
+    class Client(f10.F10Client):
+        def market_report(self, code, section, *, page, page_size):
+            calls.append((page, page_size))
+            return SimpleNamespace(first_table=SimpleNamespace(rows=({"N001": "600000"},)),
+                                   result_sets=(SimpleNamespace(key="total", rows=({"zs": 5001},)),))
+
+    result = Client().board_members("880501", all_pages=False, page_size=2)
+    assert calls == [(1, 2)]
+    assert result.count == 1 and result.total == 5001
 
 
 def test_f10_tracking_and_ipo_keep_raw_unknown_values():

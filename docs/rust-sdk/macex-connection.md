@@ -9,7 +9,7 @@ hide:
 
 ## 作用
 
-创建 MAC-EX 客户端，管理连接并探测主机。连接需要配置登录应答规则。
+创建 MAC-EX 客户端，管理连接并探测主机。默认登录解析器依据已采集的成功和失败应答判定结果。
 
 ## 示例
 
@@ -19,10 +19,11 @@ hide:
 use eltdx::{OperationOptions, Result};
 use eltdx::ex::hosts::{DiscoveryOptions, Endpoint};
 use eltdx::mac::MacExClient;
-use eltdx::mac::handshake::LoginReplyRules;
 
-fn run(endpoint: Endpoint, rules: LoginReplyRules) -> Result<()> {
-    let client = MacExClient::builder().with_endpoints(vec![endpoint.clone()]).with_login_reply_rules(rules).build()?;
+fn run(endpoint: Endpoint) -> Result<()> {
+    let client = MacExClient::builder()
+        .with_endpoints(vec![endpoint.clone()])
+        .build()?;
     let options = OperationOptions::default();
     let operation = (|| -> Result<()> {
         for probe in client.probe_endpoints(&[endpoint], &DiscoveryOptions::default(), &options)? {
@@ -38,7 +39,9 @@ fn run(endpoint: Endpoint, rules: LoginReplyRules) -> Result<()> {
 
 ## 参数和使用
 
-`endpoint` 是实际服务器地址，可以用 `"IP:端口".parse()?` 创建。`builder` 创建客户端，`connect` 建立连接，完成后调用 `close`。`probe_endpoints` 可在连接前探测提供的服务器地址。默认探测会验证该协议的数据可用性，`data_ready()` 为真时表示探测通过。`latency()` 和 `error_kind()` 分别提供可用的耗时或错误类别。 `rules` 必须来自经过验证的完整登录应答。使用 `LoginReplyRules::new(成功应答列表, 失败应答列表, 证据说明)` 构造，再传给客户端。
+`endpoint` 是实际服务器地址，可以用 `"IP:端口".parse()?` 创建。`builder` 创建客户端，`connect` 建立连接，完成后调用 `close`。`probe_endpoints` 可在连接前探测提供的服务器地址。默认探测会验证该协议的数据可用性，`data_ready()` 为真时表示探测通过。`latency()` 和 `error_kind()` 分别提供可用的耗时或错误类别。
+
+默认规则验证登录响应的命令身份、最小 299 字节结构和已观察的标记，按偏移 246 的结果字段区分成功与拒绝，并允许时间、服务器负载和地址字段变化。其他服务器 profile 可通过 `eltdx::mac::handshake::LoginReplyRules::new(成功应答列表, 失败应答列表, 证据说明)` 构造完整应答精确匹配规则，再传给 builder 的 `with_login_reply_rules`。采样主机和边界见[协议复验记录](unified-validation.md#live-protocol-2026-11-29)。
 
 ## 返回
 

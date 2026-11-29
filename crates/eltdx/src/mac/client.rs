@@ -123,7 +123,8 @@ pub struct MacClient {
 }
 /// MAC-EX authenticates every new connection with its own login profile,
 /// including requests that subsequently use ordinary EX command encoding.
-/// Production login reply evidence must be configured before network use.
+/// The default profile validates the observed login result. Custom servers
+/// can override it with exact login reply rules.
 #[derive(Clone, Debug)]
 pub struct MacExClient {
     pub(crate) inner: Arc<MacOwner>,

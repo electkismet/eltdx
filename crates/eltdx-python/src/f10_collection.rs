@@ -70,18 +70,20 @@ pub fn f10_collect<'py>(
     let max = builtin(&module, "max")?;
     let min = builtin(&module, "min")?;
     let converted = builtin(&module, "int")?.call1((page_size,))?;
-    let size = max.call1((
+    let mut size = max.call1((
         1,
         min.call1((converted, module.getattr("_MAX_PAGE_SIZE")?))?,
     ))?;
     let seen = PySet::empty(py)?;
     let mut total = py.None().into_bound(py);
+    let mut page = 1_i64.into_pyobject(py)?.into_any();
+    let mut snapshot_attempted = false;
     collect_pages(
-        1_i64.into_pyobject(py)?.into_any(),
-        |page| -> PyResult<Option<()>> {
+        1_usize,
+        |&attempt| -> PyResult<Option<()>> {
             py.check_signals()?;
             let kwargs = PyDict::new(py);
-            kwargs.set_item("page", page)?;
+            kwargs.set_item("page", &page)?;
             kwargs.set_item("page_size", &size)?;
             let response = client.call_method("market_report", (&code, section), Some(&kwargs))?;
             let table = response.getattr("first_table")?;
@@ -112,6 +114,50 @@ pub fn f10_collect<'py>(
             if !all_pages.is_truthy()? {
                 return Ok(Some(()));
             }
+            if method == "board_members" && !total.is_none() {
+                if total.gt(5000)? {
+                    return Err(pyo3::exceptions::PyRuntimeError::new_err(
+                        "F10 board total exceeds collection record limit (5000)",
+                    ));
+                }
+                let expected = total.extract::<usize>()?;
+                if rows.len() >= expected {
+                    return Ok(Some(()));
+                }
+                if attempt.into_pyobject(py)?.ge(&max_pages)? {
+                    return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                        "F10 board collection is incomplete at request limit: collected {} of {expected}",
+                        rows.len(),
+                    )));
+                }
+                if !snapshot_attempted {
+                    // Fetch the advertised total together so changing tie order
+                    // cannot lose rows across independent page requests.
+                    size = total.clone();
+                    page = 1_i64.into_pyobject(py)?.into_any();
+                    snapshot_attempted = true;
+                    rows.call_method0("clear")?;
+                    seen.call_method0("clear")?;
+                    return Ok(None);
+                }
+                if snapshot_attempted
+                    && page.eq(1)?
+                    && !batch.is_empty()?
+                    && batch.len()? < size.extract::<usize>()?
+                {
+                    size = batch.len()?.into_pyobject(py)?.into_any();
+                    page = 2_i64.into_pyobject(py)?.into_any();
+                    return Ok(None);
+                }
+                if batch.len()? < size.extract::<usize>()? || added == 0 {
+                    return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                        "F10 board collection is incomplete: collected {} of {expected}",
+                        rows.len(),
+                    )));
+                }
+                page = py.import("operator")?.getattr("iadd")?.call1((&page, 1))?;
+                return Ok(None);
+            }
             if method == "board_members" && !batch.is_truthy()? {
                 return Ok(Some(()));
             }
@@ -124,9 +170,14 @@ pub fn f10_collect<'py>(
             if method == "board_members" && added == 0 {
                 return Ok(Some(()));
             }
+            page = py.import("operator")?.getattr("iadd")?.call1((&page, 1))?;
             Ok(None)
         },
-        |page| py.import("operator")?.getattr("iadd")?.call1((page, 1)),
+        |attempt| {
+            attempt.checked_add(1).ok_or_else(|| {
+                pyo3::exceptions::PyRuntimeError::new_err("F10 collection page overflow")
+            })
+        },
     )?;
     let result = module.getattr(result_type)?;
     let kwargs = PyDict::new(py);

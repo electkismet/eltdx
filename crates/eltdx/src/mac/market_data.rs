@@ -253,9 +253,25 @@ impl Transaction {
     pub fn id(&self) -> &MacInstrumentId {
         &self.id
     }
+    /// EX-derived rows may have unknown subminute precision; see `second()`.
     pub const fn time(&self) -> EventTime {
         self.time
     }
+    /// Reported seconds for MAC records or the valid EX direction component.
+    pub const fn second(&self) -> Option<u8> {
+        match self.direction_raw {
+            Some(direction) => {
+                let value = direction % 10000;
+                if value < 60 {
+                    Some(value as u8)
+                } else {
+                    None
+                }
+            }
+            None => Some((self.seconds_raw % 60) as u8),
+        }
+    }
+    /// MAC wire seconds, or the EX clock normalized to the available precision.
     pub const fn seconds_raw(&self) -> u32 {
         self.seconds_raw
     }

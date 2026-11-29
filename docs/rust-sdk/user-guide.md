@@ -80,6 +80,6 @@ serde feature 不定义统一永久 JSON schema。只有源码上明确实现的
 
 ## 稳定边界与后续阅读
 
-MAC-EX 没有已证明的默认生产登录判定；必须注入有来源的 LoginReplyRules。可选 MAC setup 的响应身份、顺序和 fence 需要独立证据，合成 ACK 只证明本机状态机合同。category22、未知涨跌停规则、未知单位与未采样市场不能扩大为稳定承诺。
+MAC-EX 默认登录解析器依据 2026-11-29 两台主站的成功应答及无效凭据失败应答，验证结构并检查偏移 246 的结果字段。其他服务器 profile 可显式注入有来源的 `LoginReplyRules` 完整应答匹配规则。采样范围见[协议复验记录](unified-validation.md#live-protocol-2026-11-29)。可选 MAC setup 的响应身份、顺序和 fence 需要独立证据，合成 ACK 只证明本机状态机合同。category22、未知涨跌停规则、未知单位与未采样市场继续保留各自的证据边界。
 
 版本和包见[发布政策](release-policy.md)，逐服务普通调用与非空回环对应见[示例索引](service-examples.md)，现有 Python 使用者见[兼容迁移](python-migration.md)，要求与证据逐项关系见[最终验收索引](final-acceptance.md)，维护与复验见[维护手册](maintenance.md)。

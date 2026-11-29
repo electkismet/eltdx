@@ -423,12 +423,9 @@ impl MinuteService {
             .with_context("requested", format!("{}", query.selector()))
             .with_context("received", format!("{selector_echo}")));
         }
-        if response.prices.len() > usize::from(query.window()) {
-            return Err(Error::new(
-                ErrorKind::Protocol,
-                "sparkline response exceeds requested window",
-            ));
-        }
+        // The wire window parameter does not cap the returned sample count.
+        // The decoder validates the u16 count against the exact payload length,
+        // and this operation retains its independent record budget.
         let base = wire_price(response.base_price);
         let mut prices = Vec::new();
         prices

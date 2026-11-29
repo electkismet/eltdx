@@ -172,13 +172,13 @@
 
 **计数/资源**：成功service calls=1，竞态分支业务calls=0；grant分配1、release1、active leases=0；不可双release，最终R0。
 
-### COMP-016 — today bulk的新Rust成功与旧原生错误
+### COMP-016 — today bulk的原生传输与列批量结果
 
 **映射/fixture**：T03、T14、T18；`016_today_bulk_native.json`；S+B。
 
 **前置/输入**：today ticks合成2行，调用today_batch和all_today_batch；Python分别使用真实SocketTransport与PooledSocketTransport。metadata热、setup完成。
 
-**预期**：R直接typed列批量API发送0FC5并返回2行，列访问与物化一致。O/N上述两种transport在发送前抛 `ValueError('trade batch only supports historical ticks')`；all_today_batch同样第一步失败。只有另行批准的缺陷修复才能改变N默认。
+**预期**：R直接typed列批量API发送0FC5并返回2行，列访问与物化一致。N的SocketTransport、PooledSocketTransport和固定连接代理支持当日批量请求，today_batch返回当前页，all_today_batch聚合到空页，结果与对应逐行接口一致。O历史基线的原生传输保留当时记录的ValueError。
 
 **计数/资源**：R单页calls=1；O/N业务calls=0；错误不创建额外专池。R0。
 
@@ -188,7 +188,7 @@
 
 **前置/输入**：适配器A有execute_trade_batch并返回TradeBatch；B仅原execute并返回TradePage；C bulk返回字符串。均调用today_batch('sh600000')，合法页面2行。
 
-**预期**：O/N A、B均成功2行；C原`TypeError('execute_trade_batch() must return TradeBatch')`。R脚本executor成功结果同语义，不需要接受任意Python对象。N不得为保持COMP-016而禁止所有today调用。
+**预期**：O/N A、B均成功2行；C原`TypeError('execute_trade_batch() must return TradeBatch')`。R脚本executor成功结果同语义，不需要接受任意Python对象。N的原生传输与上述自定义transport均支持当日批量调用。
 
 **计数/资源**：每分支恰1次0FC5；A不调用fallback execute，B不要求新增方法；R0。
 

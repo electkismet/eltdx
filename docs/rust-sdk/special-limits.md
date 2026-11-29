@@ -34,8 +34,12 @@ fn main() -> Result<()> {
 `special` 读取一页记录，`scan_special` 按查询设置的预算连续读取。在关闭客户端前调用。
 
 ```rust
-let records = client.limits().scan_special(&query, &options)?;
+let scan_options = OperationOptions::default()
+    .with_timeout(std::time::Duration::from_secs(60));
+let records = client.limits().scan_special(&query, &scan_options)?;
 ```
+
+部分主站每页只返回一条记录，完整扫描可能超过客户端默认的 8 秒操作超时。示例为整个扫描设置 60 秒预算。默认查询最多请求 10,001 页、收集 10,000 条记录，`page_size` 是工作量提示，实际偏移按服务端返回条数推进。提前耗尽页数、记录数或时间预算会返回错误。成功结果的 `end()` 为 `EndEvidence::EmptyPage`，表示已读到服务端空页。
 
 ## 参数
 

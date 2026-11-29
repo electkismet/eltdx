@@ -109,8 +109,8 @@ impl MacConfig {
     }
 }
 impl MacExConfig {
-    /// No production positive/negative response capture is bundled yet.
-    /// Missing evidence never becomes successful authentication by byte length.
+    /// Optional exact-payload override for a custom server login profile.
+    /// `None` selects the parser for the observed production login record.
     pub fn login_reply_rules(&self) -> Option<&LoginReplyRules> {
         self.login.as_ref()
     }

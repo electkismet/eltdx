@@ -325,7 +325,14 @@ with MacClient() as client:
 `mac/adjust.py` 提供本地前复权兜底：当服务端复权价格非正或非有限，且配置 xdxr_provider、重算结果有效时，用「不复权 K 线 + XDXR」重算前复权；未配置或重算无效时保留原结果（`apply_forward_adjust` / `compute_forward_factor` / `has_bad_prices`）。
 
 默认服务器见 `eltdx.mac.MAC_HOSTS`（端口 7709）。市场价格/涨跌停等规则由
-`eltdx.mac.price_rules` 提供（市场编号同样为 0=深 1=沪）。
+`eltdx.mac.price_rules` 提供，市场编号为 0=深、1=沪、2=京。
+
+`compute_price_limits(..., trade_date=date(...))` 按指定交易日选择规则，
+支持主板 ST 在 2026 年 7 月 6 日从 5% 调整为 10%、创业板历史规则，
+以及 `listed_days` 对应的上市初期免限价窗口。名称应对应所查交易日。
+缺少可确认规则或处于免限价期间时返回 `(None, None)`。
+省略 `trade_date` 时沿用无日期计算，主板 ST 为 5%，创业板和科创板为 20%，
+北交所为 30%，上市首日免限价。该调用不会读取本机日期。
 
 ## MAC-EX `eltdx.ex.MacExClient`
 

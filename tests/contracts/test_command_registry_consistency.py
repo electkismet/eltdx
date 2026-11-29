@@ -646,7 +646,7 @@ def _import_bindings(imports):
 def _legacy_ast_projection(module, additions):
     """Remove only the exact reviewed SDK additions, preserving the old API."""
     current = _without_locations(module)
-    assert set(additions) <= {"imports", "functions", "methods", "constructors", "all"}
+    assert set(additions) <= {"imports", "functions", "methods", "constructors", "all", "optional_parameters"}
     imports = _import_bindings(current["imports"])
     for added in additions.get("imports", []):
         assert added in imports, (current["path"], added)
@@ -655,6 +655,21 @@ def _legacy_ast_projection(module, additions):
     for added in additions.get("functions", []):
         assert added in current["functions"], (current["path"], added)
         current["functions"].remove(added)
+    for approved in additions.get("optional_parameters", []):
+        before, after = approved["before"], approved["after"]
+        function = next(item for item in current["functions"] if item["name"] == before["name"])
+        assert function == after, (current["path"], before["name"])
+        assert after["parameters"][:len(before["parameters"])] == before["parameters"]
+        appended = after["parameters"][len(before["parameters"]):]
+        assert appended and all(
+            item["has_default"] and item["default_expr"] == "None"
+            and item["kind"] in {"positional_or_keyword", "keyword_only"}
+            for item in appended
+        )
+        assert {k: v for k, v in before.items() if k not in {"signature", "parameters"}} == {
+            k: v for k, v in after.items() if k not in {"signature", "parameters"}
+        }
+        current["functions"][current["functions"].index(function)] = before
     classes = {item["name"]: item for item in current["classes"]}
     for name, methods in additions.get("methods", {}).items():
         for added in methods:
@@ -702,6 +717,21 @@ def test_ast_snapshot_comparison_ignores_unparser_only_parentheses() -> None:
 
     assert _canonical_ast_snapshot(original) == _canonical_ast_snapshot(reformatted)
     assert _canonical_ast_snapshot(original) != _canonical_ast_snapshot(changed)
+
+
+@pytest.mark.parametrize("index, changes", [
+    (0, {"annotation": "str"}),
+    (-1, {"has_default": False}),
+    (-1, {"default_expr": "1"}),
+])
+def test_optional_parameter_approval_preserves_existing_call_contract(index, changes):
+    artifact = json.loads(SDK_ADDITIONS.read_text(encoding="utf-8"))
+    approved = artifact["modules"]["src/eltdx/mac/price_rules.py"]["optional_parameters"][0]
+    approved["after"]["parameters"][index].update(changes)
+    current = {"path": "src/eltdx/mac/price_rules.py", "imports": [],
+               "functions": [approved["after"]], "classes": []}
+    with pytest.raises(AssertionError):
+        _legacy_ast_projection(current, {"optional_parameters": [approved]})
 
 
 def test_runtime_enum_snapshot_ignores_python_enum_factory_details() -> None:

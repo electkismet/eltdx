@@ -163,12 +163,7 @@ pub(super) fn parse(
                 if let Some(section) = current.take() {
                     finish_section(section, &mut concepts, &mut total)?;
                 }
-                let fields = line.split(',').take(4).collect::<Vec<_>>();
-                if fields.len() < 3 || !six_digits(fields[2].trim()) {
-                    return Err(malformed(
-                        "infoharbor header must contain a six-digit code and member count",
-                    ));
-                }
+                let fields = line.split(',').collect::<Vec<_>>();
                 let raw_name = fields[0].strip_prefix('#').unwrap_or("").trim();
                 let (name, category, raw) = if let Some(name) = raw_name.strip_prefix("GN_") {
                     (name, BoardCategory::Concept, 4)
@@ -177,6 +172,25 @@ pub(super) fn parse(
                 } else {
                     continue;
                 };
+                // Zero-member directory headings have no security code. They
+                // may carry a source date in the fourth field.
+                if fields.len() >= 3
+                    && fields[1].trim() == "0"
+                    && fields[2].trim().is_empty()
+                    && fields.get(3).is_none_or(|field| {
+                        let value = field.trim();
+                        value.is_empty()
+                            || (value.len() == 8 && value.bytes().all(|byte| byte.is_ascii_digit()))
+                    })
+                    && fields.iter().skip(4).all(|field| field.trim().is_empty())
+                {
+                    continue;
+                }
+                if fields.len() < 3 || !six_digits(fields[2].trim()) {
+                    return Err(malformed(
+                        "infoharbor header must contain a six-digit code and member count",
+                    ));
+                }
                 let count = fields[1]
                     .trim()
                     .parse::<usize>()

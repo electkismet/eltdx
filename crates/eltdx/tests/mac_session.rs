@@ -212,7 +212,11 @@ fn optional_setup_uses_exact_fence_then_keeps_business_response_aligned() -> Cas
         server[63..67].copy_from_slice(&20_261_116_u32.to_le_bytes());
         frame(&mut stream, 4, &server)?;
         request(&mut stream, 0x1c, 0x124a)?;
-        frame(&mut stream, 0, &[0, 0, 1, 0, 2, 0, 0, 0])?;
+        frame(
+            &mut stream,
+            0,
+            &[vec![0, 0, 1, 0, 2, 0, 0, 0], vec![0xa5; 70]].concat(),
+        )?;
         eof(&mut stream)
     })?;
     let identity = |method| ResponseIdentity::new(7_654_321, 0, method);
@@ -471,7 +475,11 @@ fn bars_prepend_whole_pages_keep_seconds_and_reorder_only_raw_row_references() -
         frame(
             &mut stream,
             0,
-            &bar_body(&[(20261117, 86395, 100), (20261117, 86395, 200)]),
+            &[
+                bar_body(&[(20261117, 86395, 100), (20261117, 86395, 200)]),
+                vec![0xa5; 120],
+            ]
+            .concat(),
         )?;
         let body = request(&mut stream, 0x1c, 0x122e)?;
         assert_eq!(scalar(&body, 28), 2);
@@ -635,6 +643,7 @@ fn hk_today_and_history_use_ex_commands_with_native_price_and_absent_trade_count
     assert_eq!(row.count_presence(), CountPresence::NotProvided);
     assert_eq!(row.side(), TransactionSide::Sell);
     assert_eq!(row.direction_raw(), Some(10005));
+    assert_eq!(row.second(), Some(5));
     assert_eq!(row.open_interest_change(), Some(-7));
     assert_eq!(row.source(), TransactionSource::ExHongKong);
     assert_eq!(row.record_raw().unwrap().len(), 16);
@@ -953,6 +962,111 @@ fn complete_over_response_is_protocol_and_cannot_publish_a_reusable_socket() -> 
         ErrorKind::Protocol
     );
     assert!(client.host()?.is_none());
+    client.close()?;
+    join(job)
+}
+
+#[test]
+fn default_mac_ex_login_accepts_captured_success_then_runs_quotes() -> Case {
+    let (endpoint, job) = peer(|mut stream| {
+        request(&mut stream, 1, 0x2454)?;
+        frame(
+            &mut stream,
+            0x24540000,
+            include_bytes!("fixtures/mac_login_accepted.bin"),
+        )?;
+        request(&mut stream, 1, 0x122b)?;
+        frame(&mut stream, 0, &quote_body())?;
+        eof(&mut stream)
+    })?;
+    let client = MacExClient::builder()
+        .with_endpoints(vec![endpoint])
+        .build()?;
+    let query = ex_query::QuotesQuery::new(vec![ex_id(31)?])?;
+    assert_eq!(
+        client.quotes(&query, &OperationOptions::default())?.len(),
+        1
+    );
+    client.close()?;
+    join(job)
+}
+
+#[test]
+fn default_mac_ex_login_rejects_captured_failure_before_business_request() -> Case {
+    let (endpoint, job) = peer(|mut stream| {
+        request(&mut stream, 1, 0x2454)?;
+        frame(
+            &mut stream,
+            0x24540000,
+            include_bytes!("fixtures/mac_login_rejected.bin"),
+        )?;
+        eof(&mut stream)
+    })?;
+    let client = MacExClient::builder()
+        .with_endpoints(vec![endpoint])
+        .build()?;
+    assert_eq!(
+        client
+            .connect(&OperationOptions::default())
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Protocol
+    );
+    assert!(client.host()?.is_none());
+    client.close()?;
+    join(job)
+}
+
+#[test]
+fn hk_unknown_seconds_remain_explicit_after_mac_projection() -> Case {
+    let (endpoint, job) = peer(|mut stream| {
+        request(&mut stream, 1, 0x2454)?;
+        frame(
+            &mut stream,
+            0x24540000,
+            include_bytes!("fixtures/mac_login_accepted.bin"),
+        )?;
+        request(&mut stream, 1, 0x23fc)?;
+        let mut body = hk_trade_body(1);
+        body[30..32].copy_from_slice(&512_u16.to_le_bytes());
+        frame(&mut stream, 0, &body)?;
+        eof(&mut stream)
+    })?;
+    let client = MacExClient::builder()
+        .with_endpoints(vec![endpoint])
+        .build()?;
+    let query = ex_query::TransactionsQuery::new(ex_id(31)?)?.with_count(1)?;
+    let page = client.transactions(&query, &OperationOptions::default())?;
+    let row = &page.rows()[0];
+    assert_eq!(row.second(), None);
+    assert_eq!(row.time().clock(), Some((9, 30, 0)));
+    assert_eq!(row.direction_raw(), Some(512));
+    assert!(!row.meta().diagnostics().is_empty());
+    client.close()?;
+    join(job)
+}
+
+#[test]
+fn default_login_requires_the_login_response_command() -> Case {
+    let (endpoint, job) = peer(|mut stream| {
+        request(&mut stream, 1, 0x2454)?;
+        frame(
+            &mut stream,
+            0x122b0000,
+            include_bytes!("fixtures/mac_login_accepted.bin"),
+        )?;
+        eof(&mut stream)
+    })?;
+    let client = MacExClient::builder()
+        .with_endpoints(vec![endpoint])
+        .build()?;
+    assert_eq!(
+        client
+            .connect(&OperationOptions::default())
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Protocol
+    );
     client.close()?;
     join(job)
 }

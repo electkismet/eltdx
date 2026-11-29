@@ -396,7 +396,7 @@ fn request_metadata(
 /// Domains with intrinsic wire precision can freeze only already-published
 /// catalogs. Reuse an outer operation's capture instead of replacing it after
 /// another child has decoded or starting an unnecessary metadata request.
-fn capture_existing_metadata(
+pub(crate) fn capture_existing_metadata(
     context: &OperationContext,
     namespace: &str,
     ids: &[SecurityId],

@@ -54,7 +54,7 @@ pub enum PageCompletion { EndOfData, RequestedCount, MoreAvailable, Unknown, Inc
 
 `Unknown` 表示当前单次响应已完整解码，但协议证据不足以确认还有数据或已经到末尾。EX 普通单页短响应（包括合法空页）没有已核实终止标记时使用此值，不能凭长度改成 `EndOfData` 或 `MoreAvailable`；它也不是损坏或遗漏已声明记录的 `Incomplete`。`next_offset` 若存在，仅为按实际 wire 行数计算的后续查询位置，不证明该位置存在数据。明确达到请求条数时可使用 `RequestedCount`，只有经该命令证据支持的终止/剩余标记才使用另外两种状态。完整收集入口仍必须取得终止证据，不能将 `Unknown` 当完成。
 
-自动分页默认上限（新Rust设计）固定为：F10 index/tracking分别100页×100条=10000记录，board分红50页×100条=5000记录；MAC报价/板块成员2000页×80条=160000记录、bar200页×700条=140000记录、transactions100页×1000条=100000记录；MAC-EX HK all为50页/90000条；EX原11入口为单页或单次range，另需collect时显式 `PageOptions{page_size,max_pages,max_records}`，不得默认为无限。商品fallback扫描默认2000页、每页600、最多1200000目录项，仍受总期限和32次额外尝试约束。调用目标count小于max_records时以目标为准，PageOptions更小值优先。单页方法只收一页不会把保护页数当EOF。Python不新增这些保护值，保持原循环和上限。
+自动分页默认上限（新Rust设计）固定为：F10 index/tracking分别100页×100条=10000记录，board分红最多50次请求、5000条记录（初始页大小100，完整快照请求可增至已知总数）；MAC报价/板块成员2000页×80条=160000记录、bar200页×700条=140000记录、transactions100页×1000条=100000记录；MAC-EX HK all为50页/90000条；EX原11入口为单页或单次range，另需collect时显式 `PageOptions{page_size,max_pages,max_records}`，不得默认为无限。商品fallback扫描默认2000页、每页600、最多1200000目录项，仍受总期限和32次额外尝试约束。调用目标count小于max_records时以目标为准，PageOptions更小值优先。单页方法只收一页不会把保护页数当EOF。Python的board分红同样以5000条已知总数为保护值，快照重取计入max_pages请求预算。其他Python集合保持原循环和上限。
 
 `RawPolicy::Omit` 不返回整帧/整 JSON，也不构造逐行 hex；`RetainPayload` 保存响应与行范围，`RetainWire` 额外保存相应wire帧，受同一字节预算约束。未知 MAC 槽位、F10 原列名/位置/值、EX 双义位模式、本地 reserved 位均是业务必需信息，不因 Omit 丢失。价格、量、额不一律套用 A 股 `/100`；每个字段附域内已核实单位，未知标记 `Unknown`。本地 float32 和 wire float32 保留 bits；对外 f64 视图只是无损扩宽有限 f32，非有限数不能默认变零。日期用 `TradingDate`，盘中时间用 `TimeOfDay`，组合时间用 `EventTime`，不擅自加入 UTC 时区；交易日历与夜盘归属未获证据时保留源日期。
 
@@ -196,7 +196,7 @@ Wire notation: code/us/hk/bond = normalized query code; bond_market = explicit/i
 | [hk_pepb_band](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L789)<br>`hk_pepb_band(&HkPepbBandQuery) -> Response` | `code:HK; sjfw:S=empty; tab_value:S=empty; hqzq:S=empty` | `skef10_hk_sdfx_pepb_band: ['001', hk, sjfw, tab_value, hqzq]` |
 | [hk_valuation](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L803)<br>`hk_valuation(&HkValuationQuery) -> Response` | `code:HK; item_id:S=empty` | `skef10_hk_sdfx_gzfx: [hk, item_id]` |
 | [hk_price_chart](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L808)<br>`hk_price_chart(&HkPriceChartQuery) -> Response` | `code:HK` | `skef10_hk_sdfx_hqzft: [hk]` |
-| [hk_analyst_forecast](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L813)<br>`hk_analyst_forecast(&HkAnalystForecastQuery) -> Response` | `code:HK; start:D?=None -> wire empty; end:D?=None -> wire empty` | `skef10_hk_sdfx_fxysyfx: [hk, start.strip().replace('-', ''), end.strip().replace('-', '')]` |
+| [hk_analyst_forecast](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L813)<br>`hk_analyst_forecast(&HkAnalystForecastQuery) -> Response` | `code:HK; start:D?=None -> 本地今天减365天; end:D?=None -> 本地今天；客户端调用时补齐，显式日期保留` | `skef10_hk_sdfx_fxysyfx: [hk, start.strip().replace('-', ''), end.strip().replace('-', '')]` |
 
 #### Third board (13)
 
@@ -290,7 +290,7 @@ Wire notation: code/us/hk/bond = normalized query code; bond_market = explicit/i
 | [market_report](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1398)<br>`market_report(&MarketReportQuery) -> Response` | `code:Option<A>=empty; section:Section='board_info'; arg:S=empty; date:D?=None; page:P=1; page_size:N=20` | `section registry` |
 | [index_members](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1486)<br>`index_members(&IndexMembersQuery) -> IndexMemberTable` | `code:A; all_pages:bool=true; page_size:N=100; max_pages:Limit=100` | `market_report(index_members), pagination` |
 | [index_tracking_products](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1539)<br>`index_tracking_products(&IndexTrackingProductsQuery) -> IndexTrackingTable` | `code:A; all_pages:bool=true; page_size:N=100; max_pages:Limit=100` | `market_report(index_etfs), pagination` |
-| [board_members](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1595)<br>`board_members(&BoardMembersQuery) -> BoardMemberTable` | `code:A; all_pages:bool=true; page_size:N=100; max_pages:Limit=50` | `market_report(board_members), dividend record pagination` |
+| [board_members](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1595)<br>`board_members(&BoardMembersQuery) -> BoardMemberTable` | `code:A; all_pages:bool=true; page_size:N=100; max_pages:Limit=50` | `market_report(board_members), total-directed snapshot and bounded dividend record pagination` |
 | [ipo_calendar](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1663)<br>`ipo_calendar() -> IpoCalendar` | `-` | `market_report(ipo_calendar)` |
 | [dividend_financing](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1695)<br>`dividend_financing(&DividendFinancingQuery) -> Response` | `code:A; section:Section='fh'` | `tdxf10_gg_fhrz: [code, section]` |
 | [allotment_dates](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1700)<br>`allotment_dates(&AllotmentDatesQuery) -> Response` | `code:A` | `CWServ.tdxf10_gg_fhrz_zfhpmx: ['zfpg_bgq', code, '']` |
@@ -540,6 +540,8 @@ Rust本地日期使用 `LocalDateClock::today() -> Result<TradingDate>`；默认
 
 四类市场行继续提供原始日期getter，另有`parsed_join_date/parsed_inception_date/parsed_announce_date/parsed_record_date/parsed_ex_date/parsed_report_period/parsed_apply_date`，接受8位ASCII日期或`YYYY-MM-DD`/`YYYY/MM/DD`且检查Gregorian日期；空值为None，非法非空值为None并诊断。数字getter只给有限f64视图，不替换raw里的原始数值和lexeme。`field_info(原始字段名)`返回`MarketFieldInfo`，分别以`MarketFieldEvidence::{SourceMapping,Inferred,Unknown}`和`MarketFieldUnit::{Yuan,PercentagePoints,NetAssetValuePerUnit,Unknown}`表达证据和单位；SourceMapping仅指本仓库既定映射，不宣称本次已联网核验。board三个推断日期、IPO的N004/N007明确为Inferred；IPO N005、tracking N004/N007及未知列均为Unknown。
 
+板块分红在`all_pages=true`且首批唯一记录数小于已知total时，按total重新请求第一页，清空首批行后收集同一快照。total先受max_records校验。服务器截短快照时，以实际返回宽度继续分页，所有请求共用max_pages预算。已知total尚未收齐时，短页或无新增记录返回Rust `MissingData`，预算耗尽返回`LimitExceeded`，Python返回包含已收集数和目标总数的`RuntimeError`。`all_pages=false`只取请求页。缺少total时沿用有界分页，结果无法按总数验证完整性。
+
 集合的`count()`为实际保留行数；IndexMemberTable的codes/full_codes保留行顺序和重复，IndexTrackingTable的etfs仅前缀粗筛；BoardMemberTable的stocks为首次出现的行引用，codes为首次出现的代码，full_codes为首次出现的已解析完整代码，记录行本身仍按完整分红身份去重。`full_code()`仅在原市场或可解释的代码推断得到身份时产生，原始market单独保留，不假称推断身份是服务端事实。IpoCalendar提供response/ok/error_code，保留附加表及属性；第一表行移动到rows。raise_amount_yi显式按已知元值除1e8，不改变原值。
 
 F10 模块辅助映射：`parse_tqlex_response` → `f10::parse_response(entry: &EntryName, request: &RequestPayload, json: JsonValue, raw: RawPolicy) -> Result<Response>`；`extract_news_rows` → `f10::news::extract_rows(&Response) -> Vec<&Row>`；`channel_name(NewsChannel)->Option<&'static str>`；`home_tab_name(NewsHomeTab)->Option<&'static str>`。保留8个首页tab与84个频道 registry、频道分组和标签，不在本次规格声称服务端仍覆盖每个频道。news第二结果集优先的事实由 fixture固定。
@@ -584,6 +586,8 @@ EX `get_history_instrument_bars_range` 序号是1..255回绕，Rust每会话原�
 
 普通 EX 页不隐含拉全、不排序、不按code去重。目录固定64B、行情slot固定10B identity+290B payload：即使目前只知道前140B，也保留剩余150B及identity，不丢尾部。Rust声明N条但payload不足报Protocol；Python各方法原来返回已完整解析前缀的行为保留。请求count不等于真正返回数，不用“短页必EOF”给所有EX命令统一下结论。
 
+单证券 `quote` 接受已观察到的 150B 和 300B 两种响应，按前 150B 解析既有字段。300B 格式的后 150B 保存在 `Quote::opaque()` 并附诊断，`RawPolicy::Omit` 下同样保留这段未知字段。其他长度报 Protocol。
+
 ### 3.3 返回字段
 
 | 模型 | 字段 | 数值/时间语义 |
@@ -594,7 +598,7 @@ EX `get_history_instrument_bars_range` 序号是1..255回绕，Rust每会话原�
 | QuoteListRow | id、category、`Vec<NamedNativeField>`、known HK/Futures view、unused_tail | Futures含BiShu/ZuoJie/JinKai/ZuiGao/ZuiDi/MaiChu/KaiCang/ZongLiang/XianLiang/ZongJinE/NeiPan/WaiPan/ChiCangLiang/MaiRuJia/MaiRuLiang/MaiChuJia/MaiChuLiang；HK按独立字段表，不能共用Futures含义 |
 | Bar | time、OHLC:f32、position_bits:u32、position:u32、amount_view:f32、trade:u32、settlement:Option<f32>、record_raw | 普通bars position与amount共享同一4B槽，不当两个独立经济指标；range 的末f32解释settlement并标来源。保留f32 bits、单位Unknown至市场证据齐备 |
 | Minute | time(HH:MM)、price/avg_price:f32、volume/open_interest:u32、record_raw | time无日期则不填系统日期；扩展盘中交易时段不强套A股240分钟 |
-| Transaction | time(HH:MM:SS)、price_raw:u32、volume、zengcang、nature、record_raw | 未知nature保留数字；原整数价格scale按市场证据，通用EX不默认/1000。MacEx HK映射另见5节 |
+| Transaction | time(HH:MM:SS)、second:Option<u8>、raw_time:u16、direction_raw:u16、price_raw:u32、volume、zengcang、nature、record_raw | `second()` 仅在原始秒值有效时返回 Some；未知秒精度返回 None，time 对齐该分钟并附诊断。原时间、方向及记录按 raw 策略保留。未知nature保留数字；原整数价格scale按市场证据，通用EX不默认/1000。MacEx HK映射另见5节 |
 
 压缩日期 `(year-2004)<<11 | month*100+day`、盘中分钟数按源规则；日线常见15:00是协议构造时间并标 `SyntheticClose`，不是服务端逐秒事件。End只对已知分钟周期把Start加时长；不改变日/周/月的日期。非法日历/分钟字段Rust报Protocol并带原值；Python已有解析边界不改。
 
@@ -621,6 +625,8 @@ pub struct Quote { pub id: MacInstrumentId, pub name: String,
 0x122C只16B位图，末4B是exclude_flags；bit128..150必须在构造时拒绝，不截断也不挤入控制区。FilterType是mask(1,2,4,8,16,32,64,128)，OR合成；重复字段只发一次，未知合法位可用FieldId显式选择。FieldSelection::Common/BASIC/VOLUME/HANDICAP/BOARD_STATS/ALL等preset成员逐字节固定，`DEBUG`全1只进advanced，不作为默认。
 
 Period: 5m=0、15m=1、30m=2、60m=3、Daily=4、Weekly=5、Monthly=6、1m=7、Mins=8、Days=9、Quarterly=10、Yearly=11、Seconds=13；Adjust None=0/Qfq=1/Hfq=2。Mins/Days/Seconds times>0，其他times默认1；秒周期保留秒，不截成分钟。SymbolBar 0x122E必须四个标志byte，record36B `<II7f>`，time为午夜以来秒数。BarTime End只改已知持续时间的盘中bar。
+
+K 线响应接受 `33 + count * 36` 字节及其后完整附加 120B 行情快照的格式，截断快照或其他尾部报 Protocol。`kline_offsets` 接受 8B 标量响应，或 `8 + returned * 35` 字节的完整目录响应。第一标量按大端、返回条数按小端读取，目录残条或无法解释的尾部报 Protocol。
 
 ### 4.2 所有业务入口
 
@@ -859,6 +865,8 @@ stage84源码明确：整段持有既有session lease；首个有效metadata或c
 
 MAC-EX是独立profile/owner：每个新连接做MAC-EX login，成功才Ready；当前Python未严格检查login布尔结果需在fixture说明，不能据此声称已认证成功。复用EX连接的包改写仅 `packet[0]==0x1c` 时改首byte为0x01，不扫描或替换body；普通EX包保持。新Rust login否定/非法响应是Protocol/Handshake错误，旧Python行为不变。MAC命令、模型、四flag K线布局仅一份共享，不复制 `mac_commands` 引入布局漂移。市场使用ExMarketId/独立wire转换，宏观38、港股31等不会转成HQ0/1/2。
 
+默认登录规则验证响应 magic `7654321`、method `0x24540000` 及至少 299B 的已观察结构，偏移 246 的结果为 1 时成功、0 时拒绝，未知结果或标记报 Protocol。2026-11-29 成功和无效凭据样本的前两个字节均为 `[1, 0]`，结果字段区分两者。完整应答精确匹配仍可通过 `LoginReplyRules` 配置。字段命名与采样边界见[协议复验记录](unified-validation.md#live-protocol-2026-11-29)。
+
 `Handshake`是错误阶段，ErrorKind仍为Connection或Protocol。所有批量id遵守最多65535个occurrence及SDK自有规范化输入副本的2MiB逻辑字节上限：HQ按其定长身份实际布局计数，EX/MAC按固定市场字段字节数+规范化code字节长度+长度字段checked累加；该上限只计SDK复制的身份数据，不是Rust堆内存测量，也不含调用者拥有的字符串。wire单页1..80限制与全操作65535限制分开，超过80的明确collect方法可分批；单页quotes表述1..80不隐含拒绝collect。Python不增加这些新上限。
 
 | Python入口 | `MacExClient::method(&Query, &OperationOptions)->Result<R>` | query默认与边界 |
@@ -881,9 +889,11 @@ MAC-EX是独立profile/owner：每个新连接做MAC-EX login，成功才Ready�
 
 GoodsList0x2562不可用时可明确诊断后回退EX count+全局目录二分查market边界并缓存。二分依赖目录按market排序；Rust必须验证边界/代表行，假设不成立时在预算内改扫描或报Protocol，不能漏行。回退GoodsItem.name存实际code、code浮点占位只在可解析时填，category/u/index/switch/c1/c2按旧转换并标derived。新cache按源隔离，Python旧无TTL路径保留。`instruments`保留原EXInfo，不经GoodsItem丢desc。
 
+全局目录在堆分配前检查完整 64B 记录，并以栈缓冲预检 GBK 字段。行与字符串沿用保守预算，字符替换诊断按实际需要预留，默认 64MiB 预算保持原值。有效文字目录不会因逐字段预留不存在的替换诊断而提前耗尽预算。
+
 `goods_quotes_list`的Python sort_type=Code/sort_order=None参数目前被忽略，count100仅取min(count,80)商品再报价；Rust默认SourceOrder+响应有效数量明确表示，不宣称按请求sort排序或全100条。兼容桥接继续忽略旧sort参数；新严格排序需求必须另显式 `collect_sorted_quotes` 拉足目标后按已知字段排序，并共享预算。
 
-HK股票类market={27,31,48,49,71,98}逐笔走EX当日0x23FC/历史0x2406，价格原u32除1000为港币；time保留秒、vol原值、trade_count=0且标 `NotProvided`、bs_flag=nature。23..26港股期货/期权不是这条路，走MAC0x122F。HK每页1800，普通count目标按剩余数分页；all最多50页共90000，不等于永远拿全一天，Rust到上限仍满页报LimitExceeded。Python到50页返回已有列表的行为保留。顺序是协议最新偏移顺序，不本地反转成时间正序。
+HK股票类market={27,31,48,49,71,98}逐笔走EX当日0x23FC/历史0x2406，价格原u32除1000为港币；有效秒通过 `second()` 保留，未知秒为 None 且 time 对齐该分钟，原始方向字段和诊断继续保留。vol原值、trade_count=0且标 `NotProvided`、bs_flag=nature。23..26港股期货/期权走MAC0x122F。HK每页1800，普通count目标按剩余数分页；all最多50页共90000，不等于永远拿全一天，Rust到上限仍满页报LimitExceeded。Python到50页返回已有列表的行为保留。顺序是协议最新偏移顺序，不本地反转成时间正序。
 
 ## 6. offline：本地读取、编码与追加
 

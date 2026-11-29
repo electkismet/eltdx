@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-//! Policy defaults are evidence decisions, not claimed exchange-rule examples.
+//! Public price-rule and special-limit scan regression contracts.
 #[path = "support/hq_server.rs"]
 mod hq_server;
 use eltdx::{
@@ -21,10 +21,15 @@ fn payload(rows: &[(u8, u32, f32, f32)]) -> Vec<u8> {
 }
 
 #[test]
-fn all_six_disputed_real_policy_cases_remain_unknown() {
+fn supported_stock_rules_are_executable_and_other_instruments_remain_unknown() {
     let date = TradingDate::new(2026, 10, 27).unwrap();
-    for code in [
-        "sh600000", "sz300001", "sz303001", "bj920001", "sh880001", "sz000038",
+    for (code, expected) in [
+        ("sh600000", LimitStatus::Normal),
+        ("sz300001", LimitStatus::Normal),
+        (concat!("sz", "303001"), LimitStatus::UnknownRule),
+        ("bj920001", LimitStatus::Normal),
+        ("sh880001", LimitStatus::UnknownRule),
+        ("sz000038", LimitStatus::Normal),
     ] {
         let decision = eltdx::price_limits::evaluate(
             &code.parse().unwrap(),
@@ -32,8 +37,9 @@ fn all_six_disputed_real_policy_cases_remain_unknown() {
             Some(eltdx::Price::from_f64(10.)),
         )
         .unwrap();
-        assert_eq!(decision.status(), LimitStatus::UnknownRule);
-        assert!(decision.upper().is_none() && decision.lower().is_none());
+        assert_eq!(decision.status(), expected);
+        assert_eq!(decision.upper().is_some(), expected == LimitStatus::Normal);
+        assert_eq!(decision.lower().is_some(), expected == LimitStatus::Normal);
         assert!(!decision.evidence().is_empty());
     }
 }

@@ -536,7 +536,7 @@ Python 兼容 adapter 可以继续把已知字段投影为原来的字典形状�
 
 | 场景 | Rust 业务契约 | Python 兼容契约 | 样本 |
 | --- | --- | --- | --- |
-| today bulk | Rust trade service 支持 today batch | native Socket/Pool 保留 `ValueError("trade batch only supports historical ticks")`；既有 custom transport 成功路径不收窄 | COMP-016/017，`legacy_boundaries.json` |
+| today bulk | Rust trade service 支持 today batch | native Socket/Pool 与固定连接代理支持单页及完整聚合；既有 custom transport 成功路径保留 | COMP-016/017，`legacy_boundaries.json` |
 | 裸代码与精度预取 | 一个严格 `SecurityId` 驱动单市场 metadata lookup | `normalize_code` 与 `_ensure_decimals` 的不一致及全市场 fallback 保留 | `normalization.json` |
 | 多个不同名 DAT | 未给 selector 是 ambiguity；显式 selector 才选取 | 继续按ZIP顺序选择第一个不同名 DAT；同名重复仍拒绝 | COMP-042，`042_financial_zip_dat.json` |
 | 缺中间市场统计指数 | 按证券身份关联；缺 `sh880001` 时不把 `sh880006` 投影成市值 | 保留旧位置投影，不能把错值称为真实统计 | COMP-027，`legacy_boundaries.json` |

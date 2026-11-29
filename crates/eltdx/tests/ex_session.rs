@@ -692,3 +692,48 @@ fn shared_extra_attempt_limit_prevents_backup_connect_and_preserves_failure() ->
     client.close()?;
     joined(server)
 }
+
+#[test]
+fn extended_quote_and_unknown_trade_seconds_survive_the_public_client() -> TestResult {
+    let (endpoint, task) = peer(|mut stream| {
+        setup(&mut stream)?;
+        assert_eq!(request(&mut stream)?.0, 0x23fa);
+        let mut quote = vec![0; 300];
+        quote[0] = 31;
+        quote[1..6].copy_from_slice(b"00700");
+        quote[150..].fill(0xa5);
+        send(&mut stream, &quote)?;
+        for command in [0x23fc, 0x2406] {
+            assert_eq!(request(&mut stream)?.0, command);
+            let mut body = counted(16, 14, 16, 1);
+            body[16..18].copy_from_slice(&959_u16.to_le_bytes());
+            body[30..32].copy_from_slice(&512_u16.to_le_bytes());
+            send(&mut stream, &body)?;
+        }
+        wait_eof(&mut stream)
+    })?;
+    let client = ExClient::builder()
+        .with_endpoints(vec![endpoint])
+        .with_raw(RawPolicy::RetainPayload)
+        .build()?;
+    let quote = client
+        .quote(&QuoteQuery::new(id()?), &OperationOptions::default())?
+        .unwrap();
+    assert_eq!(quote.record_raw().unwrap().len(), 300);
+    let today = client.transactions(
+        &TransactionsQuery::new(id()?).with_count(1)?,
+        &OperationOptions::default(),
+    )?;
+    let history = client.history_transactions(
+        &HistoryTransactionsQuery::new(id()?, TradingDate::new(2026, 11, 26)?)?.with_count(1)?,
+        &OperationOptions::default(),
+    )?;
+    for page in [today, history] {
+        assert_eq!(page.rows()[0].second(), None);
+        assert_eq!(page.rows()[0].direction_raw(), 512);
+        assert_eq!(page.rows()[0].time().clock(), Some((15, 59, 0)));
+        assert!(!page.meta().diagnostics().is_empty());
+    }
+    client.close()?;
+    joined(task)
+}

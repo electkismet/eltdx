@@ -185,13 +185,26 @@ def test_old_and_bulk_requests_can_share_transport_concurrently(transport_cls, m
         page = result if i % 2 else result.to_page()
         assert page == models.response_from_dto(dto(ROWS))
     with pytest.raises(ValueError):
-        transport.execute_trade_batch(0x0FC5, {})
+        transport.execute_trade_batch(0x0C, {})
+
+
+@pytest.mark.parametrize('transport_cls', [PooledSocketTransport, SocketTransport])
+def test_today_bulk_transport_accepts_current_ticks(transport_cls, monkeypatch):
+    kwargs = {'probe_hosts': False} if transport_cls is PooledSocketTransport else {}
+    transport = transport_cls(['127.0.0.1:7709'], **kwargs)
+    historical = dto(tuple((*record[:4], None, *record[5:]) for record in ROWS))
+    current = ('today_ticks', (*historical[1][:6], None, *historical[1][7:]))
+    monkeypatch.setattr(transport, '_native', lambda: SimpleNamespace(execute=lambda *a: current))
+    result = transport.execute_trade_batch(0x0FC5, {})
+    assert result.trading_date is None
+    assert result.to_page() == models.response_from_dto(current)
 
 
 def test_pinned_bulk_request_obeys_lifetime():
     engine = SimpleNamespace(execute=lambda *a: dto(ROWS), close=lambda: None)
     pool = SimpleNamespace(diagnostics=SimpleNamespace(epoch=1, state=PoolState.RUNNING))
     pin = PinnedTransportProxy(pool, engine, 1)
+    assert pin.execute_trade_batch(0x0FC5, {}).count == 4
     assert pin.execute_trade_batch(0x0FC6, {}).count == 4
     pin.close()
     with pytest.raises(ConnectionClosedError):

@@ -32,7 +32,7 @@
       "state": "source_only_unverified",
       "rust_entry": "F10Client named US/HK/third-board/bond/industry/futures methods; 157-entry source index",
       "source_files": ["crates/eltdx/src/f10/endpoints/international.rs", "crates/eltdx/src/f10/endpoints/bonds.rs", "crates/eltdx/src/f10/endpoints/sectors.rs", "crates/eltdx/src/f10/endpoints/simple_registry.rs", "crates/eltdx/src/f10/endpoints/request_shapes.rs", "crates/eltdx/src/f10/endpoints/sector_templates.rs", "crates/eltdx-python/src/f10_request.rs", "crates/eltdx-python/src/f10_report.rs", "src/eltdx/f10/client.py"],
-      "contract_nodes": ["tests/test_native_f10_contract.py::test_f10_fixed_templates_preserve_original_public_requests", "tests/test_native_f10_contract.py::test_f10_page_branches_keep_raw_objects_and_fixed_numbers", "tests/test_native_f10_contract.py::test_f10_sector_templates_keep_all_entry_selections", "tests/test_native_f10_contract.py::test_f10_forecast_preserves_leap_day_default_error"],
+      "contract_nodes": ["tests/test_native_f10_contract.py::test_f10_fixed_templates_preserve_original_public_requests", "tests/test_native_f10_contract.py::test_f10_page_branches_keep_raw_objects_and_fixed_numbers", "tests/test_native_f10_contract.py::test_f10_sector_templates_keep_all_entry_selections", "tests/test_native_f10_contract.py::test_f10_forecast_defaults_to_365_days_across_leap_year"],
       "rust_nodes": ["crates/eltdx/tests/f10_named_methods.rs::every_international_named_method_executes_its_query_and_retains_response", "crates/eltdx/tests/f10_named_methods.rs::every_bond_named_method_executes_its_query_and_retains_response", "crates/eltdx/tests/f10_named_methods.rs::every_sector_named_method_executes_its_query_and_retains_response"],
       "compatibility": "Supplemental methods do not add catalog records. Python retains BRK.B legacy identity, six-digit HK input, open selectors, runtime dates and exception/conversion order. Rust retains explicit typed identities."
     },
@@ -895,7 +895,7 @@
         ],
         "differential_nodes": [
           "tests/integration/test_native_minute_bridge.py::test_native_minutes_match_old_parser_prices_negative_volume_and_raw",
-          "tests/integration/test_native_minute_bridge.py::test_native_recent_default_date_uses_original_binding_date_selector",
+          "tests/integration/test_native_minute_bridge.py::test_native_recent_default_date_uses_twos_complement_calendar_selector",
           "tests/integration/test_native_minute_bridge.py::test_native_minute_protocol_failure_keeps_original_text_class_and_cause"
         ],
         "fixtures": ["tests/fixtures/7709/recent_intraday/normal", "tests/fixtures/7709/recent_intraday/include_raw_false"],

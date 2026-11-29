@@ -1,6 +1,6 @@
 //! Independent Rust MAC and MAC-EX clients and source-preserving codecs.
-//! MAC-EX production login reply evidence is an explicit configuration input;
-//! the current source-only defaults do not establish production host support.
+//! MAC-EX validates the versioned production login result by default.
+//! Custom servers can supply exact login reply rules.
 pub mod bitmap;
 mod boards;
 mod catalog;

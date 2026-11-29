@@ -542,3 +542,49 @@ fn category_switch_uses_all_prepared_sources_and_member_quotes_keep_eighty_item_
     client.close().unwrap();
     server.finish().unwrap();
 }
+
+#[test]
+fn infoharbor_directory_headers_do_not_hide_board_records() {
+    let server = hq_server::Server::start_all(|request| {
+        if let Some(reply) = session_directory(request, &["880001"]) {
+            return reply;
+        }
+        assert_eq!(request.msg_type, 0x054c);
+        hq_server::snapshots(&[("880001", 100_000)])
+    })
+    .unwrap();
+    let client = client(&server);
+    let query = memory_query(b"#FG_Margin,0,,,,,\n#FG_Connect,0,,20170105,,,\n#ZS_Index,300,,20050408,,,\n1#600000\n#GN_Concept,0,880001\n#GN_Directory,0,,,,,\n");
+    let result = client
+        .helpers()
+        .board_quotes(&query, &OperationOptions::default())
+        .unwrap();
+    assert_eq!(result.rows().len(), 1);
+    assert_eq!(result.rows()[0].board().id().number(), "880001");
+    client.close().unwrap();
+    server.finish().unwrap();
+}
+
+#[test]
+fn infoharbor_directory_exception_preserves_record_validation() {
+    for contents in [
+        b"#GN_Bad,1,,,,,\n".as_slice(),
+        b"#GN_Bad,0,88001\n".as_slice(),
+        b"#GN_Bad,0,,,unexpected\n".as_slice(),
+        b"#GN_Incomplete,1,880001\n#FG_Directory,0,,,,,\n".as_slice(),
+    ] {
+        let server = hq_server::Server::start_all(|request| {
+            session_directory(request, &[])
+                .expect("only session requests before invalid file rejection")
+        })
+        .unwrap();
+        let client = client(&server);
+        let error = client
+            .helpers()
+            .board_quotes(&memory_query(contents), &OperationOptions::default())
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ResourceFormat);
+        client.close().unwrap();
+        server.finish().unwrap();
+    }
+}

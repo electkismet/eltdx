@@ -203,8 +203,8 @@ class PinnedTransportProxy:
 
     def execute_trade_batch(self, command: int, payload: dict[str, Any] | None = None):
         self._require_open()
-        if command != 0x0FC6:
-            raise ValueError("trade batch only supports historical ticks")
+        if command not in (0x0FC5, 0x0FC6):
+            raise ValueError("trade batch only supports today or historical ticks")
         dto = call_native(self._native_pin.execute, command, payload or {})
         return trade_batch_from_dto(dto)
 
@@ -501,15 +501,15 @@ class PooledSocketTransport:
         return response_from_dto(dto)
 
     def sdk_trade_batch(self, command: int, payload: dict[str, Any]):
-        if command != 0x0FC6:
-            raise ValueError("trade batch only supports historical ticks")
+        if command not in (0x0FC5, 0x0FC6):
+            raise ValueError("trade batch only supports today or historical ticks")
         dto = call_native(self._native().sdk_trades, command, payload)
         return trade_batch_from_dto(dto)
 
     def sdk_trade_read(self, command: int, payload: dict[str, Any], *, collect: bool,
                        opening: bool, max_pages: int | None, bulk: bool = False):
-        if bulk and command != 0x0FC6:
-            raise ValueError("trade batch only supports historical ticks")
+        if bulk and command not in (0x0FC5, 0x0FC6):
+            raise ValueError("trade batch only supports today or historical ticks")
         dto = call_native(self._native().sdk_trade_read, command, payload,
                           collect=collect, opening=opening, max_pages=max_pages, bulk=bulk)
         if opening:
@@ -526,8 +526,8 @@ class PooledSocketTransport:
         return response_from_dto(dto)
 
     def execute_trade_batch(self, command: int, payload: dict[str, Any] | None = None):
-        if command != 0x0FC6:
-            raise ValueError("trade batch only supports historical ticks")
+        if command not in (0x0FC5, 0x0FC6):
+            raise ValueError("trade batch only supports today or historical ticks")
         dto = call_native(self._native().execute, command, payload or {})
         return trade_batch_from_dto(dto)
 

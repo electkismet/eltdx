@@ -102,7 +102,8 @@ def _invoke(api, historical, *, collect=False, opening=False, bulk=False, **kwar
 @pytest.mark.parametrize("historical", [False, True])
 @pytest.mark.parametrize("include_raw", [False, True])
 @pytest.mark.parametrize("code", [CODE, "sh113001"])
-def test_native_trade_single_page_matches_legacy_prices_order_and_raw(transport_type, historical, include_raw, code):
+@pytest.mark.parametrize("bulk", [False, True])
+def test_native_trade_single_page_matches_legacy_prices_order_and_raw(transport_type, historical, include_raw, code, bulk):
     rows = [(565, 12345, -3, 4, 8, -7), (565, -5, 9, 2, 2, 0), (910, 5, 9, 2, 5, 0)]
     data = _payload(rows, historical=historical)
     args = dict(start=17, count=1, include_raw=include_raw)
@@ -120,7 +121,12 @@ def test_native_trade_single_page_matches_legacy_prices_order_and_raw(transport_
     with ScriptedServer([handler]) as server:
         client = _client(transport_type, server.host)
         try:
-            actual = client.trades.history(code, DATE, **args) if historical else client.trades.today(code, **args)
+            if bulk:
+                batch = (client.trades.history_batch(code, DATE, **args) if historical
+                         else client.trades.today_batch(code, **args))
+                actual = batch.to_page()
+            else:
+                actual = client.trades.history(code, DATE, **args) if historical else client.trades.today(code, **args)
             assert actual == expected
             assert actual.count == 3 and actual.request_count == 1
             assert actual.ticks[0].is_auction_snapshot and actual.ticks[1].is_opening_match
@@ -169,19 +175,20 @@ def test_native_trade_collection_preserves_short_repeat_pages_first_base_and_pag
 
 
 @pytest.mark.parametrize("transport_type", [SocketTransport, PooledSocketTransport])
-def test_native_trade_bulk_collection_exceeds_page_size_without_tick_objects(transport_type, monkeypatch):
+@pytest.mark.parametrize("historical", [False, True])
+def test_native_trade_bulk_collection_exceeds_page_size_without_tick_objects(transport_type, historical, monkeypatch):
     rows = [(570, 1, 1, 2, 0, 0)] * 1200
-    pages = {0: _payload(rows, historical=True), 1200: _payload(rows, historical=True),
-             2400: _payload(historical=True)}
-    expected = TradeApi(RecordedTrades(pages)).all_history(CODE, DATE, include_raw=True)
-    expected_batch = TradeApi(RecordedBulkTrades(pages)).all_history_batch(CODE, DATE, include_raw=True)
-    custom_batch = TradeApi(RecordedTrades(pages)).all_history_batch(CODE, DATE, include_raw=True)
+    pages = {0: _payload(rows, historical=historical), 1200: _payload(rows, historical=historical),
+             2400: _payload(historical=historical)}
+    expected = _invoke(TradeApi(RecordedTrades(pages)), historical, collect=True, include_raw=True)
+    expected_batch = _invoke(TradeApi(RecordedBulkTrades(pages)), historical, collect=True, bulk=True, include_raw=True)
+    custom_batch = _invoke(TradeApi(RecordedTrades(pages)), historical, collect=True, bulk=True, include_raw=True)
     assert custom_batch.to_columns() == expected_batch.to_columns()
 
     def handler(connection):
         answer_handshake(connection)
         for offset, data in pages.items():
-            _answer(connection, True, offset, data)
+            _answer(connection, historical, offset, data)
         wait_for_peer_close(connection)
 
     with ScriptedServer([handler]) as server:
@@ -189,7 +196,7 @@ def test_native_trade_bulk_collection_exceeds_page_size_without_tick_objects(tra
         try:
             with monkeypatch.context() as scoped:
                 scoped.setattr(_native_models, "_trade_tick_at", lambda *_args: pytest.fail("bulk constructed a Python tick"))
-                batch = client.trades.all_history_batch(CODE, DATE, include_raw=True)
+                batch = _invoke(client.trades, historical, collect=True, bulk=True, include_raw=True)
                 assert batch.count == batch.request_count == 2400
                 assert batch.column("absolute_index")[:2] == (1200, 1201)
                 assert batch == expected_batch

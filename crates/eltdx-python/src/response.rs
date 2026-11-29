@@ -1586,10 +1586,31 @@ pub fn legacy_trade_read_to_python(
         };
     }
     if bulk {
-        let CommandResponse::HistoricalTicks(page) = &value.response else {
-            return Err(PyValueError::new_err(
-                "trade batch only supports historical ticks",
-            ));
+        let (code, start, ticks, trading_date, include_raw, raw, price_base) = match &value.response
+        {
+            CommandResponse::TodayTicks(page) => (
+                &page.request.code,
+                page.request.start,
+                &page.ticks,
+                None,
+                page.request.include_raw,
+                &page.raw_payload,
+                page.price_base_raw_f32,
+            ),
+            CommandResponse::HistoricalTicks(page) => (
+                &page.request.code,
+                page.request.start,
+                &page.ticks,
+                Some(page.request.trading_date),
+                page.request.include_raw,
+                &page.raw_payload,
+                page.price_base_raw_f32,
+            ),
+            _ => {
+                return Err(PyValueError::new_err(
+                    "native trade read returned nontrade data",
+                ))
+            }
         };
         let mut offset = 0_usize;
         let mut blocks = Vec::with_capacity(value.page_lengths.len());
@@ -1597,35 +1618,34 @@ pub fn legacy_trade_read_to_python(
             let end = offset
                 .checked_add(length)
                 .ok_or_else(|| PyValueError::new_err("trade block range overflow"))?;
-            let rows = page
-                .ticks
+            let rows = ticks
                 .get(offset..end)
                 .ok_or_else(|| PyValueError::new_err("trade block exceeds aggregate rows"))?;
-            blocks.push(trade_ticks(py, rows, page.request.include_raw)?);
+            blocks.push(trade_ticks(py, rows, include_raw)?);
             offset = end;
         }
-        if offset != page.ticks.len() {
+        if offset != ticks.len() {
             return Err(PyValueError::new_err("trade blocks omit aggregate rows"));
         }
-        return tagged(
+        let payload = tuple(
             py,
-            "historical_trade_batch",
-            tuple(
-                py,
-                vec![
-                    any(py, page.request.code.market().as_str())?,
-                    any(py, page.request.code.market().id())?,
-                    any(py, page.request.code.number())?,
-                    any(py, page.request.start)?,
-                    any(py, value.request_count)?,
-                    tuple(py, blocks)?,
-                    date(py, Some(page.request.trading_date))?,
-                    page.price_base_raw_f32
-                        .map_or_else(|| Ok(none(py)), |base| any(py, f64::from(base)))?,
-                    raw_payload(py, page.request.include_raw, &page.raw_payload),
-                ],
-            )?,
-        );
+            vec![
+                any(py, code.market().as_str())?,
+                any(py, code.market().id())?,
+                any(py, code.number())?,
+                any(py, start)?,
+                any(py, value.request_count)?,
+                tuple(py, blocks)?,
+                date(py, trading_date)?,
+                price_base.map_or_else(|| Ok(none(py)), |base| any(py, f64::from(base)))?,
+                raw_payload(py, include_raw, raw),
+            ],
+        )?;
+        return if trading_date.is_some() {
+            tagged(py, "historical_trade_batch", payload)
+        } else {
+            tagged(py, "today_trade_batch", payload)
+        };
     }
     match &value.response {
         CommandResponse::TodayTicks(page) => tagged(

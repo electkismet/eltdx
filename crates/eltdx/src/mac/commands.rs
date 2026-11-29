@@ -456,7 +456,9 @@ pub fn decode_bars(body: &[u8], period: MacPeriod) -> Result<Vec<BarRecord>> {
                 .ok_or_else(|| protocol("MAC bar count overflow"))?,
         )
         .ok_or_else(|| protocol("MAC bar length overflow"))?;
-    if body.len() != expected {
+    // The optional 120-byte chart snapshot follows all declared bars.
+    // It is not another bar and remains available in retained payload metadata.
+    if body.len() != expected && body.len() != expected + 120 {
         return Err(
             protocol("MAC bar payload does not match declared complete rows")
                 .with_context("expected_bytes", format!("{expected}"))
@@ -575,23 +577,32 @@ pub fn decode_hk_transaction(
 }
 
 pub fn decode_kline_offsets(body: &[u8]) -> Result<(u32, u32)> {
-    if body.len() != 8 {
+    if body.len() < 8 {
+        return Err(protocol("truncated MAC kline offset response"));
+    }
+    let total = u32::from_be_bytes(
+        body[..4]
+            .try_into()
+            .map_err(|_| protocol("MAC kline total"))?,
+    );
+    let returned = u32::from_le_bytes(
+        body[4..8]
+            .try_into()
+            .map_err(|_| protocol("MAC kline returned"))?,
+    );
+    // Extended replies append one 35-byte directory entry per returned item.
+    // Scalar-only replies remain supported. Reject partial entries or tails.
+    let extended_len = usize::try_from(returned)
+        .ok()
+        .and_then(|count| count.checked_mul(35))
+        .and_then(|bytes| bytes.checked_add(8))
+        .ok_or_else(|| protocol("MAC kline offset count overflow"))?;
+    if body.len() != 8 && body.len() != extended_len {
         return Err(protocol(
-            "MAC kline offset response must be exactly 8 bytes",
+            "MAC kline offset records differ from the returned count",
         ));
     }
-    Ok((
-        u32::from_be_bytes(
-            body[..4]
-                .try_into()
-                .map_err(|_| protocol("MAC kline total"))?,
-        ),
-        u32::from_le_bytes(
-            body[4..]
-                .try_into()
-                .map_err(|_| protocol("MAC kline returned"))?,
-        ),
-    ))
+    Ok((total, returned))
 }
 
 pub fn decode_bitmap_for_slots(bytes: &[u8]) -> Result<DecodedBitmap> {

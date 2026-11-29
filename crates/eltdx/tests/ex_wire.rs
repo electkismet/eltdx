@@ -508,9 +508,12 @@ fn minutes_have_no_fabricated_date_transactions_keep_seconds_and_signed_delta() 
         assert_eq!(*row.price_raw().value(), 12345);
         assert_eq!(*row.zengcang().value(), -3);
         assert_eq!(row.direction_raw(), 60059);
+        assert_eq!(row.second(), Some(59));
     }
     raw[30..32].copy_from_slice(&10060_u16.to_le_bytes());
-    assert!(decode_transactions(raw.into(), RawPolicy::Omit).is_err());
+    let decoded = decode_transactions(raw.into(), RawPolicy::Omit)?;
+    assert_eq!(decoded.value()[0].second(), None);
+    assert!(!decoded.diagnostics().is_empty());
     Ok(())
 }
 #[test]
@@ -574,7 +577,9 @@ fn complete_empty_responses_and_truncated_declared_rows() -> TestResult {
     assert!(decode_transactions(truncated(16, 14, 16), RawPolicy::Omit).is_err());
     assert!(decode_history_transactions(truncated(16, 14, 16), RawPolicy::Omit).is_err());
     assert!(decode_instrument_count(Bytes::from(vec![0; 22])).is_err());
-    assert!(decode_quote(Bytes::from(vec![0; 149]), RawPolicy::Omit).is_err());
+    for len in [149, 151, 299, 301] {
+        assert!(decode_quote(Bytes::from(vec![0; len]), RawPolicy::Omit).is_err());
+    }
     Ok(())
 }
 #[test]
@@ -1006,16 +1011,6 @@ fn fixed_width_commands_reject_undeclared_tail_bytes_and_records() -> TestResult
             Some(ErrorKind::Protocol)
         );
     }
-    for tail_len in [1, 4, 150] {
-        let mut quote = vec![0; 150];
-        quote.resize(150 + tail_len, 0);
-        assert_eq!(
-            decode_quote(quote.into(), RawPolicy::Omit)
-                .err()
-                .map(|e| e.kind()),
-            Some(ErrorKind::Protocol)
-        );
-    }
     Ok(())
 }
 
@@ -1063,5 +1058,50 @@ fn instrument_identity_forwarding_getters_match_preserved_id() -> TestResult {
     assert_eq!(row.market().get(), 255);
     assert_eq!(row.code(), row.id().code());
     assert_eq!(row.code(), "ABC");
+    Ok(())
+}
+
+#[test]
+fn quote_accepts_extension_payload_and_retains_all_bytes() -> TestResult {
+    let mut payload = vec![0; 300];
+    payload[0] = 31;
+    payload[1..6].copy_from_slice(b"00700");
+    put_u32(&mut payload, 14 + 4 * 4, 500_f32.to_bits());
+    payload[150..].fill(0xa5);
+    let decoded = decode_quote(Bytes::from(payload.clone()), RawPolicy::RetainPayload)?;
+    let quote = decoded.value().as_ref().ok_or("quote missing")?;
+    assert_eq!(quote.price().value().as_f64(), 500.0);
+    assert_eq!(quote.record_raw().unwrap().as_ref(), payload);
+    let omitted = decode_quote(Bytes::from(payload), RawPolicy::Omit)?;
+    let quote = omitted.value().as_ref().ok_or("quote missing")?;
+    assert!(quote.record_raw().is_none());
+    assert_eq!(quote.opaque().last().unwrap().as_ref(), &[0xa5; 150]);
+    assert!(!omitted.diagnostics().is_empty());
+    for len in [149, 151, 299, 301] {
+        assert!(decode_quote(Bytes::from(vec![0; len]), RawPolicy::Omit).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn transaction_unknown_subminute_values_preserve_direction_and_report_precision() -> TestResult {
+    for historical in [false, true] {
+        let mut payload = response(16, 14, 16, 1);
+        payload[16..18].copy_from_slice(&570_u16.to_le_bytes());
+        payload[30..32].copy_from_slice(&10512_u16.to_le_bytes());
+        let decoded = if historical {
+            decode_history_transactions(payload.into(), RawPolicy::RetainPayload)?
+        } else {
+            decode_transactions(payload.into(), RawPolicy::RetainPayload)?
+        };
+        let row = &decoded.value()[0];
+        assert_eq!(row.raw_time(), 570);
+        assert_eq!(row.direction_raw(), 10512);
+        assert_eq!(row.second(), None);
+        assert_eq!(row.time().clock(), Some((9, 30, 0)));
+        assert_eq!(row.nature(), 1);
+        assert_eq!(row.record_raw().unwrap().len(), 16);
+        assert!(!decoded.diagnostics().is_empty());
+    }
     Ok(())
 }

@@ -89,14 +89,19 @@ impl SetupProfile for MacExProfile {
         control: &'a Control,
     ) -> SetupFuture<'a> {
         Box::pin(async move {
-            // This evidence gap is explicit, not a len>=2 authentication rule.
-            let rules = self.login.as_ref().ok_or_else(|| {
-                handshake::protocol("MAC-EX production login response evidence is not configured")
-            })?;
             let login = super::commands::mac_ex_login_request()?;
             write(stream, &login.wire, TimeoutPhase::Handshake, control).await?;
             let frame = read_frame(stream, limits, TimeoutPhase::Handshake, control).await?;
-            handshake::require_login(Some(rules), frame.payload())?;
+            if self.login.is_none()
+                && (frame.header().magic() != crate::ex::frame::ENCODED_MAGIC
+                    || frame.header().method()
+                        != u32::from(super::commands::MAC_EX_LOGIN_COMMAND) << 16)
+            {
+                return Err(handshake::protocol(
+                    "unexpected MAC-EX login response header",
+                ));
+            }
+            handshake::require_login(self.login.as_ref(), frame.payload())?;
             control.check(TimeoutPhase::Handshake)
         })
     }

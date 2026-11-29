@@ -13,7 +13,9 @@ impl Default for SpecialLimitQuery {
     fn default() -> Self {
         Self {
             start_index: 0,
-            pages: PageOptions::new(800, 200, 10_000).unwrap_or_else(|_| unreachable!()),
+            // The server may return only one record per page. Leave room for
+            // a terminal empty page within the independent record budget.
+            pages: PageOptions::new(800, 10_001, 10_000).unwrap_or_else(|_| unreachable!()),
             cursor: None,
         }
     }
@@ -49,9 +51,9 @@ impl SpecialLimitQuery {
         self.cursor.as_ref()
     }
     pub(crate) fn validate(&self) -> Result<()> {
-        if self.pages.max_pages() > 200 || self.pages.max_records() > 10_000 {
+        if self.pages.max_pages() > 10_001 || self.pages.max_records() > 10_000 {
             return Err(invalid(
-                "special limits support at most 200 pages and 10000 rows",
+                "special limits support at most 10001 pages and 10000 rows",
             ));
         }
         Ok(()) // page_size is only a workload hint, absent from wire0452.

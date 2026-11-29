@@ -1,6 +1,6 @@
-//! Legacy MAC date/codec/price rules. These rules are compatibility facts and
-//! do not populate the strict SDK's approved, dated exchange-profile registry.
+//! MAC date/codec rules and Python adapters for dated price calculations.
 use crate::f10_request::builtin;
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PySlice, PyTuple};
 
@@ -60,6 +60,8 @@ pub fn mac_no_limit_window<'py>(
 }
 
 #[pyfunction]
+#[pyo3(signature = (market, code, name, reference, listed_days, module, trade_date=None))]
+#[allow(clippy::too_many_arguments)]
 pub fn mac_price_limits<'py>(
     py: Python<'py>,
     market: Bound<'py, PyAny>,
@@ -68,6 +70,7 @@ pub fn mac_price_limits<'py>(
     reference: Bound<'py, PyAny>,
     listed_days: Bound<'py, PyAny>,
     module: Bound<'py, PyAny>,
+    trade_date: Option<Bound<'py, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
     let absent = || {
         Ok(PyTuple::new(py, [py.None(), py.None()])?
@@ -84,6 +87,41 @@ pub fn mac_price_limits<'py>(
         .is_truthy()?
     {
         return absent();
+    }
+    if let Some(date) = trade_date.filter(|value| !value.is_none()) {
+        let prefix = match market.extract::<u8>()? {
+            0 => "sz",
+            1 => "sh",
+            2 => "bj",
+            _ => return absent(),
+        };
+        let full_code = format!("{prefix}{}", code.extract::<String>()?);
+        let id = full_code
+            .parse()
+            .map_err(|error: eltdx::Error| PyValueError::new_err(error.to_string()))?;
+        let name = name.extract::<String>()?;
+        let days = if listed_days.is_none() {
+            None
+        } else {
+            Some(listed_days.extract::<usize>()?)
+        };
+        let decision = eltdx::price_limits::evaluate_with_context(
+            &id,
+            crate::helper_daily::trading_date(&date)?,
+            Some(eltdx::Price::from_f64(reference.extract()?)),
+            Some(&name),
+            days,
+        )
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        return Ok(PyTuple::new(
+            py,
+            [
+                decision.upper().map(|price| price.as_f64()),
+                decision.lower().map(|price| price.as_f64()),
+            ],
+        )?
+        .into_any()
+        .unbind());
     }
     let window = module
         .getattr("get_no_limit_window_days")?

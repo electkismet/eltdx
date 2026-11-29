@@ -336,7 +336,7 @@ fn capital_changes() -> Vec<u8> {
 }
 
 #[test]
-fn daily_limits_retains_ordered_reference_with_unknown_rule_and_separate_missing_reference() {
+fn daily_limits_applies_dated_rules_to_ordered_reference_and_reports_missing_reference() {
     for missing in [false, true] {
         let server = hq_server::Server::start_all(move |request| {
             if let Some(reply) = session_or_calendar(request) {
@@ -344,6 +344,7 @@ fn daily_limits_retains_ordered_reference_with_unknown_rule_and_separate_missing
             }
             match request.msg_type {
                 0x000f => capital_changes(),
+                0x0010 => hq_server::finance(&[("600000", 2.0, 3.0, 0.0)]),
                 0x052d => {
                     if offset(request) != 0 || missing {
                         bars(request, &[])
@@ -354,9 +355,7 @@ fn daily_limits_retains_ordered_reference_with_unknown_rule_and_separate_missing
                         )
                     }
                 }
-                _ => panic!(
-                    "limits must not substitute a quote, adjusted bar, guessed policy or finance"
-                ),
+                _ => panic!("limits must use unadjusted bars, capital events and listing metadata"),
             }
         })
         .unwrap();
@@ -371,15 +370,17 @@ fn daily_limits_retains_ordered_reference_with_unknown_rule_and_separate_missing
             )
             .unwrap();
         let row = &table.rows()[0];
-        assert!(matches!(row.rule(), LimitRule::Unknown { .. }));
-        assert!(row.upper().is_none());
-        assert!(row.lower().is_none());
+        assert!(matches!(row.rule(), LimitRule::Approved { .. }));
         if missing {
             assert_eq!(row.status(), LimitStatus::MissingReference);
+            assert!(row.upper().is_none());
+            assert!(row.lower().is_none());
             assert!(row.reference().is_none());
             assert!(row.reference_date().is_none());
         } else {
-            assert_eq!(row.status(), LimitStatus::UnknownRule);
+            assert_eq!(row.status(), LimitStatus::Normal);
+            assert_eq!(row.upper().unwrap().as_f64(), 4.4);
+            assert_eq!(row.lower().unwrap().as_f64(), 3.6);
             assert_eq!(row.reference_date(), Some(date(13)));
             assert_eq!(row.reference().unwrap().as_f64(), 4.0);
             assert!(row.meta().raw().unwrap().payloads().len() >= 3);
@@ -406,6 +407,56 @@ fn daily_limits_rejects_nontrading_day_before_security_and_reference_work() {
         )
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidArgument);
+    client.close().unwrap();
+    server.finish().unwrap();
+}
+
+#[test]
+fn daily_limits_uses_financial_listing_date_for_registration_ipo_exemption() {
+    let server = hq_server::Server::start_all(|request| {
+        if let Some(reply) = session_or_calendar(request) {
+            return reply;
+        }
+        match request.msg_type {
+            0x000f => {
+                let mut payload = 1_u16.to_le_bytes().to_vec();
+                payload.push(1);
+                payload.extend_from_slice(b"600000");
+                payload.extend_from_slice(&0_u16.to_le_bytes());
+                payload
+            }
+            0x0010 => {
+                let mut payload = hq_server::finance(&[("600000", 2.0, 3.0, 0.0)]);
+                payload[21..25].copy_from_slice(&20261113_u32.to_le_bytes());
+                payload
+            }
+            0x052d => {
+                if offset(request) == 0 {
+                    bars(request, &[(20261113, 10000)])
+                } else {
+                    bars(request, &[])
+                }
+            }
+            _ => panic!("unexpected IPO source"),
+        }
+    })
+    .unwrap();
+    let client = client(&server);
+    let table = client
+        .helpers()
+        .daily_price_limits(
+            &DailyLimitsQuery::new(date(16))
+                .with_selection(explicit())
+                .unwrap(),
+            &OperationOptions::default().with_raw(RawPolicy::RetainPayload),
+        )
+        .unwrap();
+    let row = &table.rows()[0];
+    assert_eq!(row.status(), LimitStatus::NoPriceLimit);
+    assert!(row.upper().is_none());
+    assert!(row.lower().is_none());
+    assert_eq!(row.reference().unwrap().as_f64(), 10.0);
+    assert!(row.meta().raw().unwrap().payloads().len() >= 4);
     client.close().unwrap();
     server.finish().unwrap();
 }

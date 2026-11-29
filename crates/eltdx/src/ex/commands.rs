@@ -272,7 +272,12 @@ pub fn decode_quote(body: Bytes, policy: RawPolicy) -> Result<Decoded<Option<Quo
     // No captured absence marker exists. Even an empty body is not evidence of
     // a missing instrument; keep it a strict protocol error until established.
     slice(&body, 0, 150)?;
-    exact_payload(&body, 150)?;
+    if body.len() != 150 && body.len() != 300 {
+        return Err(protocol(
+            "EX quote must contain a 150-byte record or a 300-byte extended record",
+        )
+        .with_context("actual_bytes", body.len().to_string()));
+    }
     let mut diagnostics = Vec::new();
     let id = response_id(array(&body, 0)?, false, false, &mut diagnostics);
     let slot = |name: &str, is_float: bool| -> Result<usize> {
@@ -303,6 +308,12 @@ pub fn decode_quote(body: Bytes, policy: RawPolicy) -> Result<Decoded<Option<Quo
     let mut opaque = vec![Bytes::copy_from_slice(&body[10..14])];
     for slot in [6, 9, 12] {
         opaque.push(Bytes::copy_from_slice(&body[14 + slot * 4..18 + slot * 4]));
+    }
+    if body.len() > 150 {
+        opaque.push(body.slice(150..));
+        diagnostics.push(diagnostic(
+            "extended quote suffix is retained without interpretation",
+        ));
     }
     let quote = Quote {
         id,
@@ -485,16 +496,26 @@ fn decode_transaction_records(body: Bytes, policy: RawPolicy) -> Result<Decoded<
     let count = counted(&body, 16, 14, 16)?;
     let mut rows = Vec::with_capacity(usize::from(count));
     let mut ranges = Vec::new();
+    let mut diagnostics = Vec::new();
     for index in 0..usize::from(count) {
         let offset = 16 + index * 16;
         let raw_time = u16_at(&body, offset)?;
         let direction = u16_at(&body, offset + 14)?;
-        // Rust rejects an invalid second instead of Python's legacy coercion to 0.
-        let clock = time::time_of_day(raw_time, direction % 10000).map_err(|error| {
-            error
-                .with_context("direction_raw", format!("{direction}"))
-                .with_context("offset", format!("{offset}"))
-        })?;
+        let raw_second = direction % 10000;
+        let clock = match time::time_of_day(raw_time, raw_second) {
+            Ok(clock) => clock,
+            Err(_) if raw_time < 24 * 60 && raw_second > 59 => {
+                diagnostics.push(diagnostic(&format!(
+                    "transaction at offset {offset} has unknown subminute precision: direction_raw={direction}, raw_seconds={raw_second}; clock is minute-aligned"
+                )));
+                time::time_of_day(raw_time, 0)?
+            }
+            Err(error) => {
+                return Err(error
+                    .with_context("direction_raw", format!("{direction}"))
+                    .with_context("offset", format!("{offset}")))
+            }
+        };
         rows.push(Transaction {
             time: clock,
             raw_time,
@@ -507,5 +528,5 @@ fn decode_transaction_records(body: Bytes, policy: RawPolicy) -> Result<Decoded<
         });
         ranges.push((offset, offset + 16));
     }
-    Ok(finish(rows, Vec::new(), ranges).with_wire_page(count, None))
+    Ok(finish(rows, diagnostics, ranges).with_wire_page(count, None))
 }

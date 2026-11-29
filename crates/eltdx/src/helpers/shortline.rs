@@ -11,9 +11,9 @@ use crate::types::{
     Amount, AmountUnit, BatchItemState, CalendarQuery, CategoryQuery, CodeScanQuery, Diagnostic,
     EnrichmentStatus, FinanceField, FinanceRecord, FullQuote, HandshakeInfo, KlineQuery,
     KlineSeries, LadderQuery, LimitDecision, LimitStatus, NumericValue, Quantity, QuantityUnit,
-    QuoteSort, Ratio, RatioUnit, ResultMeta, SecurityId, SecuritySelection, ShortlineIndicator,
-    ShortlineQuery, ShortlineTable, Snapshot, Stat2Row, StatRow, StatsAlignment, StatsQuery, Table,
-    TradingDate, ValueProvenance,
+    QuoteSort, Ratio, RatioUnit, RawData, ResultMeta, Security, SecurityId, SecuritySelection,
+    ShortlineIndicator, ShortlineQuery, ShortlineTable, Snapshot, Stat2Row, StatRow,
+    StatsAlignment, StatsQuery, Table, TradingDate, ValueProvenance,
 };
 use crate::{Error, ErrorKind, Result, TimeoutPhase};
 
@@ -38,6 +38,7 @@ impl HelperService {
         let result = self.shortline_in_context(
             &context,
             query.ids(),
+            None,
             query.stats(),
             query.refresh_stats(),
             target,
@@ -88,13 +89,17 @@ impl HelperService {
         if selected.ids.is_empty() {
             return Ok((Some(target), Table::new(Vec::new(), selected.meta)));
         }
+        // Directory names describe the current market date. Historical target
+        // dates must not borrow today's listing or delisting name markers.
+        let dated_selection = (target == context.current_market_date()?).then_some(&selected);
         let result = self.shortline_in_context(
             context,
             &selected.ids,
+            dated_selection,
             query.stats(),
             query.refresh_stats(),
             target,
-            vec![handshake.meta().clone(), selected.meta],
+            vec![handshake.meta().clone(), selected.meta.clone()],
         )?;
         let mut meta = result.meta().clone();
         let unknown = result
@@ -134,10 +139,15 @@ impl HelperService {
         Ok((target, info))
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the optional dated directory and its provenance alongside the input identities."
+    )]
     fn shortline_in_context(
         &self,
         context: &OperationContext,
         ids: &[SecurityId],
+        dated_selection: Option<&super::daily::Selected>,
         query: &StatsQuery,
         refresh: bool,
         target: TradingDate,
@@ -227,6 +237,23 @@ impl HelperService {
         );
         let stats_diagnostic = state("stats", "shortline.stats", EnrichmentStatus::Succeeded,
             Some(format!("target={target}; previous={previous}; stats_date={stats_date}; refreshed={refreshed}")));
+        let directory_meta = dated_selection.map(|selected| {
+            // Keep shared directory payloads as auxiliary evidence without
+            // copying every catalog row mapping into every indicator.
+            let raw = selected.meta.raw().map(|raw| {
+                RawData::new(
+                    raw.payloads().to_vec(),
+                    raw.wire_frames().map(|frames| frames.to_vec()),
+                    Vec::new(),
+                )
+            });
+            ResultMeta::new(
+                selected.meta.source().clone(),
+                selected.meta.diagnostics().to_vec(),
+                raw,
+            )
+            .with_sources(selected.meta.sources().to_vec())
+        });
         let mut stat_index = HashMap::new();
         let mut stat2_index = HashMap::new();
         stat_index
@@ -281,6 +308,9 @@ impl HelperService {
                 stats.meta().clone(),
                 calendar.meta().clone(),
             ];
+            if let Some(meta) = &directory_meta {
+                row_metas.push(meta.clone());
+            }
             if let Some(record) = &finance.value {
                 row_metas.push(record.meta().clone());
             }
@@ -329,6 +359,14 @@ impl HelperService {
                 opening.map(|(value, _)| *value),
                 target,
                 previous,
+                dated_selection
+                    .and_then(|selected| selected.securities.get(&id))
+                    .map(Security::name),
+                crate::policy::limits::listed_trading_days(
+                    finance.value.as_ref().and_then(FinanceRecord::ipo),
+                    target,
+                    calendar.days(),
+                ),
                 meta,
                 || context.check_boundary(TimeoutPhase::Aggregate),
             )?);
@@ -621,6 +659,8 @@ fn build_indicator(
     opening_rush: Option<Ratio>,
     target: TradingDate,
     previous: TradingDate,
+    name: Option<&str>,
+    listed_days: Option<usize>,
     mut meta: ResultMeta,
     mut boundary: impl FnMut() -> Result<()>,
 ) -> Result<ShortlineIndicator> {
@@ -710,7 +750,13 @@ fn build_indicator(
             Some("requires a finite bid1 price and a nonnegative hand volume".to_owned()),
         ));
     }
-    let decision = crate::policy::limits::evaluate(&id, target, Some(snapshot.pre_close()))?;
+    let decision = crate::policy::limits::evaluate_with_context(
+        &id,
+        target,
+        Some(snapshot.pre_close()),
+        name,
+        listed_days,
+    )?;
     let limit_status = classify_limit(snapshot, &decision);
     meta = meta.with_diagnostic(state(
         "price_limits_v1",
@@ -1296,6 +1342,8 @@ mod source_cases {
             None,
             date(16),
             date(13),
+            None,
+            None,
             ResultMeta::default(),
             || Ok(()),
         )
@@ -1330,7 +1378,7 @@ mod source_cases {
             assert_eq!(value.unit(), RatioUnit::Fraction);
             assert_eq!(value.value().as_f64(), expected);
         }
-        assert_eq!(row.limit_status(), LimitStatus::UnknownRule);
+        assert_eq!(row.limit_status(), LimitStatus::NotAtLimit);
         assert!(row.ladder_level().is_none());
         assert_eq!(row.board_text(), Some("3天2板"));
         assert_eq!(row.limit_stat_days(), Some(3));
@@ -1349,6 +1397,8 @@ mod source_cases {
                 None,
                 date(16),
                 date(13),
+                None,
+                None,
                 ResultMeta::default(),
                 || Ok(()),
             )
@@ -1373,6 +1423,8 @@ mod source_cases {
             None,
             date(16),
             date(13),
+            None,
+            None,
             ResultMeta::default(),
             || Ok(()),
         )
@@ -1495,6 +1547,8 @@ mod source_cases {
                 None,
                 date(16),
                 date(13),
+                None,
+                None,
                 ResultMeta::default(),
                 || Ok(()),
             )

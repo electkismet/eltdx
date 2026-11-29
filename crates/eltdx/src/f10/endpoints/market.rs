@@ -1002,8 +1002,10 @@ impl F10Client {
         context: &OperationContext,
         project: impl Fn(Row, &mut Response, &OperationContext) -> Result<T>,
     ) -> Result<Collected<T>> {
-        let size = (query.page_size.get() as usize).min(query.limits.page_size());
+        let mut size = (query.page_size.get() as usize).min(query.limits.page_size());
         let maximum = (query.max_pages.get() as usize).min(query.limits.max_pages());
+        let mut index = 1_usize;
+        let mut snapshot_attempted = false;
         let mut rows = Vec::new();
         let mut responses = Vec::new();
         let mut metadata = super::super::response::MetaCollector::default();
@@ -1011,8 +1013,8 @@ impl F10Client {
         let mut keys = std::collections::HashSet::new();
         let result = super::super::collection::collect_pages(
             1_usize,
-            |&index| {
-                if index > maximum {
+            |&attempt| {
+                if attempt > maximum {
                     return Err(Error::new(
                         ErrorKind::LimitExceeded,
                         "F10 collection page limit reached before end of data",
@@ -1033,6 +1035,15 @@ impl F10Client {
                 let business_error = !response.ok();
                 if reported_total.is_none() {
                     reported_total = total(&mut response, context)?;
+                }
+                if section == "board_members"
+                    && query.all_pages
+                    && reported_total.is_some_and(|total| total > query.limits.max_records() as u64)
+                {
+                    return Err(Error::new(
+                        ErrorKind::LimitExceeded,
+                        "F10 board total exceeds collection record limit",
+                    ));
                 }
                 let batch = response.take_first_rows();
                 let wire_count = batch.len();
@@ -1075,6 +1086,43 @@ impl F10Client {
                     .with_source(error)
                 })?;
                 responses.push(response);
+                if section == "board_members" && query.all_pages && !business_error {
+                    if let Some(total) = reported_total
+                        .filter(|total| !snapshot_attempted && *total > rows.len() as u64)
+                    {
+                        // Same-date rows can change position between requests. A
+                        // single full response avoids gaps across page boundaries.
+                        size = total as usize;
+                        snapshot_attempted = true;
+                        index = 1;
+                        rows.clear();
+                        keys.clear();
+                        return Ok(None);
+                    }
+                    let incomplete =
+                        reported_total.is_some_and(|total| (rows.len() as u64) < total);
+                    if snapshot_attempted
+                        && index == 1
+                        && incomplete
+                        && wire_count > 0
+                        && wire_count < size
+                    {
+                        // Some servers cap the requested size. Continue at the
+                        // observed page width, within the original request budget.
+                        size = wire_count;
+                        index = 2;
+                        return Ok(None);
+                    }
+                    if incomplete && wire_count < size {
+                        return Err(Error::new(
+                            ErrorKind::MissingData,
+                            "F10 board collection is incomplete after the final page",
+                        )
+                        .with_context("completion", "incomplete")
+                        .with_context("collected", rows.len().to_string())
+                        .with_context("total", reported_total.unwrap_or_default().to_string()));
+                    }
+                }
                 let ended = wire_count < size
                     || reported_total.is_some_and(|total| rows.len() as u64 >= total);
                 if business_error || ended || !query.all_pages {
@@ -1102,6 +1150,9 @@ impl F10Client {
                     .with_context("completion", "incomplete")
                     .with_context("page", index.to_string()));
                 }
+                index = index
+                    .checked_add(1)
+                    .ok_or_else(|| crate::f10::values::invalid("collection page overflow"))?;
                 Ok(None)
             },
             |index| {

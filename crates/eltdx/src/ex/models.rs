@@ -364,8 +364,19 @@ pub struct Transaction {
     pub(crate) record_raw: Option<Bytes>,
 }
 impl Transaction {
+    /// Minute-aligned when the direction field has no valid second component.
+    /// Use `second()` to distinguish unknown precision from a reported zero.
     pub const fn time(&self) -> EventTime {
         self.time
+    }
+    /// Valid subminute component of the wire direction field, when available.
+    pub const fn second(&self) -> Option<u8> {
+        let value = self.direction_raw % 10000;
+        if value < 60 {
+            Some(value as u8)
+        } else {
+            None
+        }
     }
     pub const fn raw_time(&self) -> u16 {
         self.raw_time

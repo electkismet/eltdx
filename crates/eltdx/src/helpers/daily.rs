@@ -121,7 +121,7 @@ impl HelperService {
     }
 
     /// Reference comes from an unadjusted daily bar and ordered same-day
-    /// corporate actions. Only the approved dated policy may supply prices.
+    /// corporate actions. Dated board rules also use the financial IPO date.
     pub fn daily_price_limits(
         &self,
         query: &DailyLimitsQuery,
@@ -170,6 +170,11 @@ impl HelperService {
         if changes.len() != selected.ids.len() {
             return Err(internal("capital changes lost input occurrences"));
         }
+        let (finance, _) = self.profile_finance(&context, &selected.ids)?;
+        let finance = finance.result.as_ref().map_err(Clone::clone)?;
+        if finance.rows.len() != selected.ids.len() {
+            return Err(internal("daily limit finance lost input occurrences"));
+        }
         let mut bars_by_id = HashMap::<SecurityId, KlineSeries>::new();
         bars_by_id
             .try_reserve(selected.ids.len())
@@ -178,6 +183,7 @@ impl HelperService {
             selected.meta,
             calendar.meta().clone(),
             changes.meta().clone(),
+            finance.meta.clone(),
         ];
         for id in &selected.ids {
             context.check_boundary(TimeoutPhase::Admission)?;
@@ -193,6 +199,9 @@ impl HelperService {
         let mut rows = Vec::new();
         rows.try_reserve(selected.ids.len())
             .map_err(allocation_error)?;
+        // The directory carries current names. It cannot establish historical ST
+        // status or listing markers for a different trading date.
+        let current_names_apply = query.trade_date() == context.current_market_date()?;
         for (index, item) in changes.into_items().into_iter().enumerate() {
             context.check_boundary(TimeoutPhase::Aggregate)?;
             let (input_index, id, state) = item.into_parts();
@@ -218,8 +227,25 @@ impl HelperService {
                 query.trade_date(),
                 || context.check_boundary(TimeoutPhase::Aggregate),
             )?;
-            let decision = crate::policy::limits::evaluate(&id, query.trade_date(), reference)?;
-            let status = if reference.is_none() {
+            let listed_days = crate::policy::limits::listed_trading_days(
+                finance.rows[index]
+                    .value
+                    .as_ref()
+                    .and_then(FinanceRecord::ipo),
+                query.trade_date(),
+                calendar.days(),
+            );
+            let name = current_names_apply
+                .then(|| selected.securities.get(&id).map(Security::name))
+                .flatten();
+            let decision = crate::policy::limits::evaluate_with_context(
+                &id,
+                query.trade_date(),
+                reference,
+                name,
+                listed_days,
+            )?;
+            let status = if reference.is_none() && decision.status() == LimitStatus::Normal {
                 LimitStatus::MissingReference
             } else {
                 decision.status()
@@ -233,6 +259,10 @@ impl HelperService {
                 ],
                 version,
             )?;
+            meta = meta.with_diagnostic(finance.rows[index].diagnostic.clone());
+            if let Some(source) = &finance.rows[index].value {
+                meta = aggregate_meta(&context, &[meta, source.meta().clone()], version)?;
+            }
             meta = meta.with_diagnostic(Diagnostic::new(
                 "price_limits_v1",
                 "daily_limits.rule",
@@ -337,7 +367,7 @@ fn freeze_limits(
         SecuritySelection::AllAShares => scan.min(65_535),
     };
     let per_id = if references {
-        KlineQuery::default().pages().max_records().checked_add(1)
+        KlineQuery::default().pages().max_records().checked_add(2)
     } else {
         Some(1)
     };
@@ -687,9 +717,9 @@ mod source_cases {
         assert_eq!(price.as_f64(), 4.0); // ((10 - 1) / 2 - .5) / 1.
         let decision =
             crate::policy::limits::evaluate(changes.id(), date(16), Some(price)).unwrap();
-        assert_eq!(decision.status(), LimitStatus::UnknownRule);
-        assert!(decision.upper().is_none());
-        assert!(decision.lower().is_none());
+        assert_eq!(decision.status(), LimitStatus::Normal);
+        assert_eq!(decision.upper().unwrap().as_f64(), 4.4);
+        assert_eq!(decision.lower().unwrap().as_f64(), 3.6);
         assert!(
             latest_reference(&series(&[(16, 1000)]), date(16), || Ok(()))
                 .unwrap()

@@ -1,5 +1,4 @@
-//! Daily reference/limit composition with the original Python compatibility
-//! policy. Strict SDK rule evidence and whole-operation budgets stay separate.
+//! Daily reference/limit composition preserving Python source-error handling.
 use crate::helper_numeric::callback;
 use pyo3::exceptions::{PyAttributeError, PyException, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -20,28 +19,83 @@ fn value_error(py: Python<'_>, error: &PyErr) -> bool {
 }
 
 #[pyfunction]
-pub fn daily_limit_ratio(py: Python<'_>, code: Bound<'_, PyAny>) -> PyResult<f64> {
+#[pyo3(signature = (code, name=None, trade_date=None))]
+pub fn daily_limit_ratio(
+    py: Python<'_>,
+    code: Bound<'_, PyAny>,
+    name: Option<Bound<'_, PyAny>>,
+    trade_date: Option<Bound<'_, PyAny>>,
+) -> PyResult<f64> {
+    limit_ratio(py, &code, name.as_ref(), trade_date.as_ref(), 10.0)
+}
+
+pub(crate) fn trading_date(value: &Bound<'_, PyAny>) -> PyResult<eltdx::TradingDate> {
+    eltdx::TradingDate::new(
+        value.getattr("year")?.extract()?,
+        value.getattr("month")?.extract()?,
+        value.getattr("day")?.extract()?,
+    )
+    .map_err(|error| PyValueError::new_err(error.to_string()))
+}
+
+pub(crate) fn limit_ratio(
+    py: Python<'_>,
+    code: &Bound<'_, PyAny>,
+    name: Option<&Bound<'_, PyAny>>,
+    trade_date: Option<&Bound<'_, PyAny>>,
+    undated_st_ratio: f64,
+) -> PyResult<f64> {
+    let date = trade_date
+        .filter(|value| !value.is_none())
+        .map(trading_date)
+        .transpose()?;
     if code.call_method1("startswith", ("bj",))?.is_truthy()? {
         return Ok(30.0);
     }
-    if code.call_method1("startswith", ("sh688",))?.is_truthy()?
-        || (code.call_method1("startswith", ("sz",))?.is_truthy()?
-            && code
-                .get_item(pyo3::types::PySlice::new(py, 2, isize::MAX, 1))?
-                .call_method1("startswith", ("30",))?
-                .is_truthy()?)
+    if code
+        .call_method1("startswith", (("sh688", "sh689"),))?
+        .is_truthy()?
     {
         return Ok(20.0);
+    }
+    let chinext = code
+        .call_method1("startswith", (("sz300", "sz301", "sz302"),))?
+        .is_truthy()?;
+    let chinext_reform = eltdx::TradingDate::new(2020, 8, 24)
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let main_reform = eltdx::TradingDate::new(2026, 7, 6)
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    if chinext && date.is_none_or(|day| day >= chinext_reform) {
+        return Ok(20.0);
+    }
+    let name = match name {
+        Some(value) if value.is_truthy()? => {
+            value.str()?.call_method0("strip")?.call_method0("upper")?
+        }
+        _ => "".into_pyobject(py)?.into_any(),
+    };
+    if name
+        .call_method1("startswith", (("ST", "*ST", "SST", "S*ST"),))?
+        .is_truthy()?
+    {
+        return Ok(match date {
+            Some(day) if chinext || day < main_reform => 5.0,
+            Some(_) => 10.0,
+            None => undated_st_ratio,
+        });
     }
     Ok(10.0)
 }
 
 #[pyfunction]
+#[pyo3(signature = (code, name, trade_date=None))]
 pub fn daily_limit_rule(
     py: Python<'_>,
     code: Bound<'_, PyAny>,
     name: Bound<'_, PyAny>,
+    trade_date: Option<Bound<'_, PyAny>>,
 ) -> PyResult<&'static str> {
+    let ratio = limit_ratio(py, &code, Some(&name), trade_date.as_ref(), 10.0)?;
     let name = if name.is_truthy()? {
         name
     } else {
@@ -51,33 +105,45 @@ pub fn daily_limit_rule(
     if code.call_method1("startswith", ("bj",))?.is_truthy()? {
         return Ok("bse_30pct");
     }
-    if code.call_method1("startswith", ("sh688",))?.is_truthy()? {
+    if code
+        .call_method1("startswith", (("sh688", "sh689"),))?
+        .is_truthy()?
+    {
         return Ok("star_20pct");
     }
     if code.call_method1("startswith", ("sz",))?.is_truthy()?
         && code
-            .get_item(pyo3::types::PySlice::new(py, 2, isize::MAX, 1))?
-            .call_method1("startswith", ("30",))?
+            .call_method1("startswith", (("sz300", "sz301", "sz302"),))?
             .is_truthy()?
     {
-        return Ok("chinext_20pct");
+        return Ok(match ratio {
+            20.0 => "chinext_20pct",
+            5.0 => "st_chinext_5pct",
+            _ => "chinext_10pct",
+        });
     }
     if upper
         .call_method1("startswith", (("ST", "*ST", "SST", "S*ST"),))?
         .is_truthy()?
     {
-        Ok("st_main_10pct")
+        Ok(if ratio == 5.0 {
+            "st_main_5pct"
+        } else {
+            "st_main_10pct"
+        })
     } else {
         Ok("main_10pct")
     }
 }
 
 #[pyfunction]
+#[pyo3(signature = (ipo, target, workdays, code=None))]
 pub fn daily_new_stock(
     py: Python<'_>,
     ipo: Bound<'_, PyAny>,
     target: Bound<'_, PyAny>,
     workdays: Bound<'_, PyAny>,
+    code: Option<Bound<'_, PyAny>>,
 ) -> PyResult<bool> {
     if ipo.is_none() {
         return Ok(false);
@@ -89,7 +155,11 @@ pub fn daily_new_stock(
             return Ok(false);
         }
         let count = workdays.call_method1("range", (ipo, target))?.len()?;
-        Ok(count > 0 && count <= 5)
+        let window = match code {
+            Some(code) if code.call_method1("startswith", ("bj",))?.is_truthy()? => 1,
+            _ => 5,
+        };
+        Ok(count > 0 && count <= window)
     })();
     match result {
         Err(error) if value_error(py, &error) => Ok(false),
@@ -190,12 +260,18 @@ pub fn daily_limit_row(
     let ratio = if new_stock.is_truthy()? {
         py.None().into_bound(py)
     } else {
-        callback(&scope, "_price_limit_ratio")?.call1((&code, &name))?
+        callback(&scope, "_price_limit_ratio")?.call1((&code, &name, &target))?
     };
     let rule = if new_stock.is_truthy()? {
-        "ipo_first_5_days".into_pyobject(py)?.into_any()
+        (if code.call_method1("startswith", ("bj",))?.is_truthy()? {
+            "ipo_first_day"
+        } else {
+            "ipo_first_5_days"
+        })
+        .into_pyobject(py)?
+        .into_any()
     } else {
-        callback(&scope, "_price_limit_rule")?.call1((&code, &name))?
+        callback(&scope, "_price_limit_rule")?.call1((&code, &name, &target))?
     };
     let (status, upper, lower) = if ratio.is_none() {
         ("no_price_limit", py.None(), py.None())
@@ -285,7 +361,7 @@ pub fn helper_daily_limits(
         let workdays = helper.getattr("_client")?.getattr("workdays")?;
         phases.set_item(
             &code,
-            callback(&scope, "_new_stock_phase")?.call1((ipo, &target, workdays))?,
+            callback(&scope, "_new_stock_phase")?.call1((ipo, &target, workdays, &code))?,
         )?;
     }
     let rows = PyList::empty(py);

@@ -17,8 +17,9 @@ use crate::metadata::{
 use crate::operation::{ChildPurpose, OperationContext, OperationOptions, WorkLimits};
 use crate::types::codes::{query_error, validate_scan_pages};
 use crate::types::{
-    CodeQuery, CodeScanQuery, Collected, DataPage, EndEvidence, HqMarket, NumericValue, PageCursor,
-    Price, ResultMeta, Security, SecurityBoard, SecurityCategory, SecurityId, ValueProvenance,
+    CodeQuery, CodeScanQuery, Collected, DataPage, Diagnostic, EndEvidence, EnrichmentStatus,
+    HqMarket, NumericValue, PageCursor, Price, ResultMeta, Security, SecurityBoard,
+    SecurityCategory, SecurityId, ValueProvenance,
 };
 
 use super::code_fingerprint;
@@ -30,6 +31,7 @@ use super::{
 };
 
 const ALL_MARKETS: [HqMarket; 3] = [HqMarket::Shanghai, HqMarket::Shenzhen, HqMarket::Beijing];
+const SUSPENDED_QUOTE_BATCH_SIZE: usize = 80;
 
 #[derive(Clone, Copy)]
 enum DirectoryValidation {
@@ -570,6 +572,8 @@ impl CodeService {
         )
     }
 
+    /// Return securities whose received quote explicitly carries the suspended bit.
+    /// Missing quotes are listed as unavailable in the result metadata.
     pub fn latest_suspended(
         &self,
         market: Option<HqMarket>,
@@ -601,9 +605,9 @@ impl CodeService {
         let normalized = normalize_ids(&ids)?;
         let mut requests = Vec::new();
         requests
-            .try_reserve(normalized.len().div_ceil(8_000))
+            .try_reserve(normalized.len().div_ceil(SUSPENDED_QUOTE_BATCH_SIZE))
             .map_err(allocation_error)?;
-        for chunk in normalized.chunks(8_000) {
+        for chunk in normalized.chunks(SUSPENDED_QUOTE_BATCH_SIZE) {
             requests.push(CommandRequest::LegacyQuotes(
                 LegacyQuotesRequest::new(chunk.to_vec()).map_err(Error::from_protocol)?,
             ));
@@ -617,7 +621,7 @@ impl CodeService {
         )?;
         let mut suspended = Vec::new();
         suspended.try_reserve(ids.len()).map_err(allocation_error)?;
-        for (chunk, request) in ids.chunks(8_000).zip(requests) {
+        for (chunk, request) in ids.chunks(SUSPENDED_QUOTE_BATCH_SIZE).zip(requests) {
             let decoded = super::quotes::fetch_quote_reply(
                 &context,
                 request,
@@ -637,19 +641,25 @@ impl CodeService {
             let CommandResponse::LegacyQuotes(rows) = &decoded.response else {
                 return Err(wrong_response());
             };
-            let order = super::quotes::occurrence_order(
+            let order = super::quotes::sparse_occurrence_order(
                 chunk,
                 rows.iter()
                     .map(|row| identity_from_market(row.market, &row.code)),
             )?;
-            for index in order {
+            let missing = chunk
+                .iter()
+                .zip(&order)
+                .filter(|(_, index)| index.is_none())
+                .map(|(id, _)| id.to_string())
+                .collect::<Vec<_>>();
+            for index in order.into_iter().flatten() {
                 let row = &rows[index];
                 if super::quotes::suspended_status(row.trading_status_raw) {
                     suspended.push(identity_from_market(row.market, &row.code)?);
                 }
             }
             context.record_work(rows.len(), 0)?;
-            scan.metas.push(result_meta(
+            let mut meta = result_meta(
                 &context,
                 &self.config,
                 Some(&metadata),
@@ -658,7 +668,22 @@ impl CodeService {
                 decoded.wire.as_ref().map(|wire| wire.raw.clone()),
                 &rows.iter().map(|row| row.record_range).collect::<Vec<_>>(),
                 "codes.suspended",
-            ));
+            );
+            if !missing.is_empty() {
+                meta = meta.with_diagnostic(Diagnostic::new(
+                    "hq.quotes",
+                    "codes.suspended.missing_quotes",
+                    EnrichmentStatus::Unavailable,
+                    Some(ErrorKind::MissingData),
+                    Some(format!(
+                        "received {} of {} requested quote records, missing={}",
+                        rows.len(),
+                        chunk.len(),
+                        missing.join(",")
+                    )),
+                ));
+            }
+            scan.metas.push(meta);
             scan.pages = scan.pages.checked_add(1).ok_or_else(offset_overflow)?;
         }
         let meta = aggregate_meta(&context, &scan.metas, Some(metadata.version()))?;

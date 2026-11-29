@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import is_dataclass
-from datetime import date, datetime
+from dataclasses import dataclass, is_dataclass
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from eltdx.serialization import to_json, to_jsonable
 
@@ -43,3 +43,16 @@ def test_serialization_contract_preserves_current_shapes() -> None:
     }
     assert to_jsonable(value) == expected
     assert to_json(value) == json.dumps(expected, ensure_ascii=False)
+
+
+def test_serialization_preserves_nested_time_values() -> None:
+    @dataclass
+    class TimedRow:
+        observed_at: time
+
+    value = {"rows": [TimedRow(time(9, 30, 1, 123456)),
+                      TimedRow(time(15, 0, tzinfo=timezone(timedelta(hours=8))))]}
+    expected = {"rows": [{"observed_at": "09:30:01.123456"},
+                         {"observed_at": "15:00:00+08:00"}]}
+    assert to_jsonable(value) == expected
+    assert json.loads(to_json(value)) == expected

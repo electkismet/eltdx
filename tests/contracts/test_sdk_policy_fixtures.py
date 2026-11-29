@@ -29,7 +29,7 @@ def _cases(name: str) -> dict[str, dict]:
     return cases
 
 
-def test_price_limit_profiles_remain_unknown_without_dated_rule_evidence() -> None:
+def test_price_limit_profiles_require_dated_rules_and_preserve_unsupported_cases() -> None:
     document = _policy("price_limits.json")
     cases = {case["case_id"]: case for case in document["cases"]}
     assert document["decision"]["rounding"]["python_daily_and_shortline"] == "round(value + 1e-9, 2)"
@@ -43,13 +43,27 @@ def test_price_limit_profiles_remain_unknown_without_dated_rule_evidence() -> No
         "index_identity",
         "delisting_st",
     }
-    for case in cases.values():
-        assert case["evidence"]["rule_profile_approved"] is False
-        assert case["evidence"]["dated_authoritative_rule_sources"] == []
-        assert case["rust"]["limit_status"] == "unknown_rule"
-        assert case["rust"]["limit_up_cny"] is None
-        assert case["rust"]["limit_down_cny"] is None
+    expected_prices = {
+        "main_board_st": (11.0, 9.0),
+        "registration_board_st": (12.0, 8.0),
+        "beijing_ipo_day_two": (13.0, 7.0),
+    }
+    for case_id, case in cases.items():
         assert set(case["python_compat"]) == {"daily_price_limits", "shortline", "mac"}
+        if case_id in expected_prices:
+            assert case["evidence"]["rule_profile_approved"] is True
+            assert case["evidence"]["dated_authoritative_rule_sources"]
+            assert case["rust"]["limit_status"] == "normal"
+            assert (case["rust"]["limit_up_cny"], case["rust"]["limit_down_cny"]) == expected_prices[case_id]
+            beta = case["python_beta"]
+            for entry in ("daily_price_limits", "mac_with_trade_date"):
+                assert (beta[entry]["limit_up_cny"], beta[entry]["limit_down_cny"]) == expected_prices[case_id]
+                assert beta[entry]["ratio_pct"] == beta["shortline"]["ratio_pct"]
+        else:
+            assert case["evidence"]["rule_profile_approved"] is False
+            assert case["rust"]["limit_status"] == "unknown_rule"
+            assert case["rust"]["limit_up_cny"] is None
+            assert case["rust"]["limit_down_cny"] is None
 
 
 def test_code_identity_and_precision_prefetch_are_separate_contracts() -> None:
@@ -129,9 +143,7 @@ def test_legacy_boundaries_keep_python_projection_separate_from_rust_policy() ->
         "max_pages_none",
         "request_deadline_scope",
     } <= set(cases)
-    assert cases["today_bulk_native_transport"]["python_compat"]["error_message"] == (
-        "trade batch only supports historical ticks"
-    )
+    assert cases["today_bulk_native_transport"]["python_compat"]["status"] == "supported"
     assert cases["financial_zip_multiple_dat_names"]["python_compat"]["selected_member"] == "A.dat"
     assert cases["financial_zip_multiple_dat_names"]["rust"]["without_selector"] == "ambiguous"
     assert cases["market_stat_missing_middle_identity"]["rust"]["missing_identity"] == "sh880001"

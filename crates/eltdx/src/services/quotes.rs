@@ -648,7 +648,7 @@ impl QuoteService {
 
 /// Only explicitly absent occurrences are missing. Foreign identities and
 /// excess occurrences remain corrupt responses even in a sparse composition.
-fn sparse_occurrence_order(
+pub(super) fn sparse_occurrence_order(
     ids: &[SecurityId],
     returned: impl IntoIterator<Item = Result<SecurityId>>,
 ) -> Result<Vec<Option<usize>>> {

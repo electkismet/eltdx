@@ -7,9 +7,9 @@
     {
       "case_id": "today_bulk_native_transport",
       "input": {"command": "today_ticks", "transport": "SocketTransport or PooledSocketTransport"},
-      "python_compat": {"error_type": "ValueError", "error_message": "trade batch only supports historical ticks", "custom_transport_path_remains_usable": true},
+      "python_compat": {"status": "supported", "custom_transport_path_remains_usable": true},
       "rust": {"status": "supported", "uses_same_owner_and_operation_policy": true},
-      "evidence": {"level": "python_source_and_test_contract", "sources": ["src/eltdx/transport/socket.py", "src/eltdx/transport/pool.py", "tests/test_trade_batch.py::test_old_and_bulk_requests_can_share_transport_concurrently"], "spec_ref": "docs/rust-sdk/compatibility-cases.md#COMP-016"}
+      "evidence": {"level": "python_source_and_test_contract", "sources": ["src/eltdx/transport/socket.py", "src/eltdx/transport/pool.py", "tests/test_trade_batch.py::test_today_bulk_transport_accepts_current_ticks"], "spec_ref": "docs/rust-sdk/compatibility-cases.md#COMP-016"}
     },
     {
       "case_id": "financial_zip_multiple_dat_names",

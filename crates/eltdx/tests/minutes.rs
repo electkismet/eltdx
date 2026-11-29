@@ -290,20 +290,12 @@ fn auxiliary_float_bits_and_sparkline_identity_selector_are_preserved(
 }
 
 #[test]
-fn sparkline_rejects_unsupported_selector_identity_echo_and_window_overflow(
+fn sparkline_rejects_unsupported_selector_identity_and_echo(
 ) -> Result<(), Box<dyn std::error::Error>> {
     for (market, code, echo, prices, selector, expected) in [
         (1, "600000", 1, vec![10.0], 2, ErrorKind::Unsupported),
         (1, "600001", 1, vec![10.0], 1, ErrorKind::Protocol),
         (1, "600000", 2, vec![10.0], 1, ErrorKind::Protocol),
-        (
-            1,
-            "600000",
-            1,
-            vec![10.0, 10.1, 10.2],
-            1,
-            ErrorKind::Protocol,
-        ),
     ] {
         let server = Server::start(move |request| match request.msg_type {
             0x0fd1 => sparkline_payload(market, code, echo, &prices),
@@ -418,5 +410,56 @@ fn minute_truncation_and_unknown_trailing_data_are_rejected(
         client.close()?;
         server.finish()?;
     }
+    Ok(())
+}
+
+#[test]
+fn sparkline_window_does_not_limit_server_sample_count() -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start(|request| {
+        assert_eq!(request.msg_type, 0x0fd1);
+        sparkline_payload(1, "600000", 1, &vec![10.5; 61])
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    for window in [1, 20, 80] {
+        let series = client.minutes().sparkline(
+            &id("sh600000"),
+            &SparklineQuery::new().with_window(window)?,
+            &OperationOptions::default(),
+        )?;
+        assert_eq!(series.requested_window(), window);
+        assert_eq!(series.max_count(), 60);
+        assert_eq!(series.prices().len(), 61);
+    }
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
+fn sparkline_rejects_sample_count_that_exceeds_payload() -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start(|request| {
+        assert_eq!(request.msg_type, 0x0fd1);
+        let mut payload = sparkline_payload(1, "600000", 1, &[10.5]);
+        payload[40..42].copy_from_slice(&61_u16.to_le_bytes());
+        payload
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let error = client
+        .minutes()
+        .sparkline(
+            &id("sh600000"),
+            &SparklineQuery::new(),
+            &OperationOptions::default(),
+        )
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Protocol);
+    client.close()?;
+    server.finish()?;
     Ok(())
 }

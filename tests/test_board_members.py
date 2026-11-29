@@ -3,7 +3,7 @@
 
 该分区一行 = 一条分红记录（同一证券的中报 / 年报各一行），服务端对同日记录的
 翻页次序不稳定。这里用脚本化回放验证：按记录身份去重、保留合法多记录、
-``zs`` 记录总数兜底、无新增即停、``max_pages`` 保护。
+按 ``zs`` 记录总数重取快照、缺项显式报错、``max_pages`` 请求预算。
 """
 
 from __future__ import annotations
@@ -108,12 +108,12 @@ def test_board_members_dedupes_the_same_record_across_pages() -> None:
 
     assert [row.code for row in table.rows] == ["601236", "601688", "000776"]
     assert table.stocks == ("601236", "601688", "000776")
-    # 第 2 页去重后达到 total=3 即停，不会再去要第 3 页。
-    assert [page for _, _, page, _ in calls] == [1, 2]
+    # 按 total 重取第一页，服务器截短后继续分页，去重达到总数时结束。
+    assert [(page, size) for _, _, page, size in calls] == [(1, 2), (1, 3), (2, 2)]
 
 
-def test_board_members_stops_when_a_page_adds_nothing_new() -> None:
-    # 第 2 页整页都是已见记录：服务端页界打滑，应立即停，不空转后续页。
+def test_board_members_reports_incomplete_when_a_page_adds_nothing_new() -> None:
+    # 快照被截短且后续页没有新增记录，必须暴露缺项。
     pages = {
         1: [_row("601236"), _row("601688", "每10股派1.80元(含税)")],
         2: [_row("601236"), _row("601688", "每10股派1.80元(含税)")],
@@ -121,10 +121,10 @@ def test_board_members_stops_when_a_page_adds_nothing_new() -> None:
     }
     client, calls = _client(pages, total=99)
 
-    table = client.board_members("880472", page_size=2)
+    with pytest.raises(RuntimeError, match="incomplete: collected 2 of 99"):
+        client.board_members("880472", page_size=2)
 
-    assert table.count == 2
-    assert [page for _, _, page, _ in calls] == [1, 2]
+    assert [(page, size) for _, _, page, size in calls] == [(1, 2), (1, 99), (2, 2)]
 
 
 def test_board_members_first_page_only_skips_pagination() -> None:
@@ -141,10 +141,10 @@ def test_board_members_respects_max_pages() -> None:
     pages = {index: [_row(f"60000{index}", f"10派0.{index}元(含税)")] for index in range(1, 6)}
     client, calls = _client(pages, total=99)
 
-    table = client.board_members("880472", page_size=1, max_pages=2)
+    with pytest.raises(RuntimeError, match="incomplete at request limit: collected 1 of 99"):
+        client.board_members("880472", page_size=1, max_pages=2)
 
-    assert table.count == 2
-    assert [page for _, _, page, _ in calls] == [1, 2]
+    assert [(page, size) for _, _, page, size in calls] == [(1, 1), (1, 99)]
 
 
 def test_board_members_short_page_ends_pagination() -> None:

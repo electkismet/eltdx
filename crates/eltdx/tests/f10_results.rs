@@ -150,9 +150,11 @@ fn ladder_keeps_raw_unknowns_and_counts_only_positive_up_rows_per_day() -> TestR
         result.meta().raw().ok_or("missing raw")?.payloads()[1].as_ref(),
         summary
     );
-    assert!(result.meta().diagnostics().iter().any(|value| value
-        .message()
-        .is_some_and(|message| message.contains("promotion_rate"))));
+    assert!(result.meta().diagnostics().iter().any(|value| {
+        value
+            .message()
+            .is_some_and(|message| message.contains("promotion_rate"))
+    }));
     assert_eq!(result.market_overview()[0].today_amount(), Some(200.0));
     client.close()?;
     worker.join().map_err(|_| "fixture panicked")??;
@@ -161,6 +163,83 @@ fn ladder_keeps_raw_unknowns_and_counts_only_positive_up_rows_per_day() -> TestR
 
 struct FixedDate {
     calls: Arc<AtomicUsize>,
+}
+
+#[test]
+fn hk_forecast_resolves_missing_bounds_once_from_local_date() -> TestResult {
+    for (start, end, expected, expected_calls) in [
+        (
+            None,
+            None,
+            br#"{"Params":["00700","20230702","20240701"]}"#.as_slice(),
+            1,
+        ),
+        (
+            Some(TradingDate::new(2024, 1, 2)?),
+            None,
+            br#"{"Params":["00700","20240102","20240701"]}"#.as_slice(),
+            1,
+        ),
+        (
+            None,
+            Some(TradingDate::new(2024, 6, 1)?),
+            br#"{"Params":["00700","20230702","20240601"]}"#.as_slice(),
+            1,
+        ),
+        (
+            Some(TradingDate::new(2024, 1, 2)?),
+            Some(TradingDate::new(2024, 6, 1)?),
+            br#"{"Params":["00700","20240102","20240601"]}"#.as_slice(),
+            0,
+        ),
+    ] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (url, worker) = fixture(vec![(
+            "CWServ.skef10_hk_sdfx_fxysyfx".to_owned(),
+            expected.to_vec(),
+            br#"{"ResultSets":[]}"#.to_vec(),
+        )])?;
+        let client = F10Client::builder()
+            .with_international_url(url)
+            .with_local_date_clock(Arc::new(FixedDate {
+                calls: calls.clone(),
+            }))
+            .build()?;
+        let query = HkAnalystForecastQuery::new(HongKongCode::new("00700")?)
+            .with_start(start)?
+            .with_end(end)?;
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        client.hk_analyst_forecast(&query, &OperationOptions::default())?;
+        assert_eq!(calls.load(Ordering::SeqCst), expected_calls);
+        assert_eq!(query.start(), start);
+        assert_eq!(query.end(), end);
+        client.close()?;
+        worker.join().map_err(|_| "fixture panicked")??;
+    }
+    Ok(())
+}
+
+#[test]
+fn hk_forecast_rejects_reversed_resolved_dates_without_sending() -> TestResult {
+    let client = F10Client::builder()
+        .with_international_url("http://127.0.0.1:1")
+        .with_local_date_clock(Arc::new(FixedDate {
+            calls: Arc::default(),
+        }))
+        .build()?;
+    for query in [
+        HkAnalystForecastQuery::new(HongKongCode::new("00700")?)
+            .with_start(Some(TradingDate::new(2024, 7, 2)?))?,
+        HkAnalystForecastQuery::new(HongKongCode::new("00700")?)
+            .with_end(Some(TradingDate::new(2023, 7, 1)?))?,
+    ] {
+        let error = client
+            .hk_analyst_forecast(&query, &OperationOptions::default())
+            .unwrap_err();
+        assert_eq!(error.kind(), eltdx::ErrorKind::InvalidArgument);
+    }
+    client.close()?;
+    Ok(())
 }
 impl LocalDateClock for FixedDate {
     fn today(&self) -> eltdx::Result<TradingDate> {
@@ -488,13 +567,11 @@ fn money_flow_history_keeps_business_status_unknown_units_and_additional_tables(
         reply
     );
     for field in ["N001", "N004", "N007"] {
-        assert!(result
-            .meta()
-            .diagnostics()
-            .iter()
-            .any(|diagnostic| diagnostic
+        assert!(result.meta().diagnostics().iter().any(|diagnostic| {
+            diagnostic
                 .message()
-                .is_some_and(|message| message.contains(field))));
+                .is_some_and(|message| message.contains(field))
+        }));
     }
     client.close()?;
     worker.join().map_err(|_| "fixture panicked")??;
@@ -733,7 +810,7 @@ fn collection_business_failure_retains_partial_rows_and_status_without_a_third_r
 #[test]
 fn board_collection_deduplicates_records_then_exposes_unique_security_views() -> TestResult {
     let first = br#"{"ResultSets":[{"ColName":["N001","N003","N005","N006","N007","N008","sc"],"Content":[["600000","annual","20240701","20240702","20240703","20231231",1],["000001","annual","20240701","20240702","20240703","20231231",0]]},{"ColName":["zs"],"Content":[["3"]]}]}"#;
-    let second = br#"{"ResultSets":[{"ColName":["N001","N003","N005","N006","N007","N008","sc"],"Content":[["600000","annual","20240701","20240702","20240703","20231231",1],["600000","interim","20240901","20240902","bad","20240630",1]]}]}"#;
+    let second = br#"{"ResultSets":[{"ColName":["N001","N003","N005","N006","N007","N008","sc"],"Content":[["600000","annual","20240701","20240702","20240703","20231231",1],["000001","annual","20240701","20240702","20240703","20231231",0],["600000","interim","20240901","20240902","bad","20240630",1]]}]}"#;
     let (url, worker) = fixture(vec![
         (
             "CWServ.skef10_bk_scgl".to_owned(),
@@ -742,7 +819,7 @@ fn board_collection_deduplicates_records_then_exposes_unique_security_views() ->
         ),
         (
             "CWServ.skef10_bk_scgl".to_owned(),
-            br#"{"Params":["001","880472","2","2"]}"#.to_vec(),
+            br#"{"Params":["001","880472","1","3"]}"#.to_vec(),
             second.to_vec(),
         ),
     ])?;
@@ -769,6 +846,159 @@ fn board_collection_deduplicates_records_then_exposes_unique_security_views() ->
         MarketFieldEvidence::SourceMapping
     );
     assert_eq!(result.completion(), CollectionCompletion::EndOfData);
+    client.close()?;
+    worker.join().map_err(|_| "fixture panicked")??;
+    Ok(())
+}
+
+#[test]
+fn board_snapshot_falls_back_to_bounded_pages_when_server_caps_size() -> TestResult {
+    let first = br#"{"ResultSets":[{"ColName":["N001"],"Content":[["600000"],["000001"]]},{"ColName":["zs"],"Content":[[4]]}]}"#;
+    let last = br#"{"ResultSets":[{"ColName":["N001"],"Content":[["600001"],["000002"]]}]}"#;
+    let (url, worker) = fixture(vec![
+        (
+            "CWServ.skef10_bk_scgl".into(),
+            br#"{"Params":["001","880501","1","2"]}"#.to_vec(),
+            first.to_vec(),
+        ),
+        (
+            "CWServ.skef10_bk_scgl".into(),
+            br#"{"Params":["001","880501","1","4"]}"#.to_vec(),
+            first.to_vec(),
+        ),
+        (
+            "CWServ.skef10_bk_scgl".into(),
+            br#"{"Params":["001","880501","2","2"]}"#.to_vec(),
+            last.to_vec(),
+        ),
+    ])?;
+    let client = F10Client::builder().with_base_url(url).build()?;
+    let query = BoardMembersQuery::new(AshareCode::new(F10MarketCode::new(1), "880501")?)
+        .with_page_size(std::num::NonZeroU32::new(2).unwrap())?;
+    let result = client.board_members(&query, &OperationOptions::default())?;
+    assert_eq!(result.count(), 4);
+    assert_eq!(result.total(), Some(4));
+    assert_eq!(result.completion(), CollectionCompletion::EndOfData);
+    assert_eq!(result.page_responses().len(), 3);
+    client.close()?;
+    worker.join().map_err(|_| "fixture panicked")??;
+    Ok(())
+}
+
+#[test]
+fn board_short_first_page_uses_reported_total_for_snapshot() -> TestResult {
+    let first = br#"{"ResultSets":[{"ColName":["N001"],"Content":[["600000"],["000001"]]},{"ColName":["zs"],"Content":[[3]]}]}"#;
+    let snapshot =
+        br#"{"ResultSets":[{"ColName":["N001"],"Content":[["600000"],["000001"],["600001"]]}]}"#;
+    let (url, worker) = fixture(vec![
+        (
+            "CWServ.skef10_bk_scgl".into(),
+            br#"{"Params":["001","880501","1","100"]}"#.to_vec(),
+            first.to_vec(),
+        ),
+        (
+            "CWServ.skef10_bk_scgl".into(),
+            br#"{"Params":["001","880501","1","3"]}"#.to_vec(),
+            snapshot.to_vec(),
+        ),
+    ])?;
+    let client = F10Client::builder().with_base_url(url).build()?;
+    let result = client.board_members(
+        &BoardMembersQuery::new(AshareCode::new(F10MarketCode::new(1), "880501")?),
+        &OperationOptions::default(),
+    )?;
+    assert_eq!(result.count(), 3);
+    assert_eq!(result.completion(), CollectionCompletion::EndOfData);
+    client.close()?;
+    worker.join().map_err(|_| "fixture panicked")??;
+    Ok(())
+}
+
+#[test]
+fn board_known_total_cannot_report_incomplete_snapshot_as_end_of_data() -> TestResult {
+    let first = br#"{"ResultSets":[{"ColName":["N001"],"Content":[["600000"],["000001"]]},{"ColName":["zs"],"Content":[[4]]}]}"#;
+    let empty = br#"{"ResultSets":[{"ColName":["N001"],"Content":[]}]}"#;
+    let (url, worker) = fixture(vec![
+        (
+            "CWServ.skef10_bk_scgl".into(),
+            br#"{"Params":["001","880501","1","2"]}"#.to_vec(),
+            first.to_vec(),
+        ),
+        (
+            "CWServ.skef10_bk_scgl".into(),
+            br#"{"Params":["001","880501","1","4"]}"#.to_vec(),
+            empty.to_vec(),
+        ),
+    ])?;
+    let client = F10Client::builder().with_base_url(url).build()?;
+    let query = BoardMembersQuery::new(AshareCode::new(F10MarketCode::new(1), "880501")?)
+        .with_page_size(std::num::NonZeroU32::new(2).unwrap())?;
+    let error = client
+        .board_members(&query, &OperationOptions::default())
+        .unwrap_err();
+    assert_eq!(error.kind(), eltdx::ErrorKind::MissingData);
+    assert!(format!("{error:?}").contains("incomplete"));
+    client.close()?;
+    worker.join().map_err(|_| "fixture panicked")??;
+    Ok(())
+}
+
+#[test]
+fn board_total_above_record_budget_is_rejected_before_snapshot() -> TestResult {
+    let first = br#"{"ResultSets":[{"ColName":["N001"],"Content":[["600000"]]},{"ColName":["zs"],"Content":[[5001]]}]}"#;
+    let (url, worker) = fixture(vec![(
+        "CWServ.skef10_bk_scgl".into(),
+        br#"{"Params":["001","880501","1","100"]}"#.to_vec(),
+        first.to_vec(),
+    )])?;
+    let client = F10Client::builder().with_base_url(url).build()?;
+    let query = BoardMembersQuery::new(AshareCode::new(F10MarketCode::new(1), "880501")?);
+    let error = client
+        .board_members(&query, &OperationOptions::default())
+        .unwrap_err();
+    assert_eq!(error.kind(), eltdx::ErrorKind::LimitExceeded);
+    assert_eq!(client.diagnostics()?.completed_requests(), 1);
+    client.close()?;
+    worker.join().map_err(|_| "fixture panicked")??;
+    Ok(())
+}
+
+#[test]
+fn board_requested_page_does_not_fetch_snapshot_or_enforce_total_budget() -> TestResult {
+    let first = br#"{"ResultSets":[{"ColName":["N001"],"Content":[["600000"]]},{"ColName":["zs"],"Content":[[5001]]}]}"#;
+    let (url, worker) = fixture(vec![(
+        "CWServ.skef10_bk_scgl".into(),
+        br#"{"Params":["001","880501","1","100"]}"#.to_vec(),
+        first.to_vec(),
+    )])?;
+    let client = F10Client::builder().with_base_url(url).build()?;
+    let query = BoardMembersQuery::new(AshareCode::new(F10MarketCode::new(1), "880501")?)
+        .with_all_pages(false);
+    let result = client.board_members(&query, &OperationOptions::default())?;
+    assert_eq!(result.count(), 1);
+    assert_eq!(result.total(), Some(5001));
+    assert_eq!(client.diagnostics()?.completed_requests(), 1);
+    client.close()?;
+    worker.join().map_err(|_| "fixture panicked")??;
+    Ok(())
+}
+
+#[test]
+fn board_snapshot_counts_against_request_budget() -> TestResult {
+    let first = br#"{"ResultSets":[{"ColName":["N001"],"Content":[["600000"]]},{"ColName":["zs"],"Content":[[3]]}]}"#;
+    let (url, worker) = fixture(vec![(
+        "CWServ.skef10_bk_scgl".into(),
+        br#"{"Params":["001","880501","1","100"]}"#.to_vec(),
+        first.to_vec(),
+    )])?;
+    let client = F10Client::builder().with_base_url(url).build()?;
+    let query = BoardMembersQuery::new(AshareCode::new(F10MarketCode::new(1), "880501")?)
+        .with_max_pages(std::num::NonZeroU32::new(1).unwrap())?;
+    let error = client
+        .board_members(&query, &OperationOptions::default())
+        .unwrap_err();
+    assert_eq!(error.kind(), eltdx::ErrorKind::LimitExceeded);
+    assert_eq!(client.diagnostics()?.completed_requests(), 1);
     client.close()?;
     worker.join().map_err(|_| "fixture panicked")??;
     Ok(())
@@ -929,9 +1159,10 @@ fn requested_page_preserves_unknown_total_and_conflicting_total_diagnostic() -> 
     let result = client.index_members(&query, &OperationOptions::default())?;
     assert_eq!(result.total(), None);
     assert_eq!(result.completion(), CollectionCompletion::RequestedPage);
-    assert!(result.meta().diagnostics().iter().any(|item| item
-        .message()
-        .is_some_and(|text| text.contains("conflicting totals"))));
+    assert!(result.meta().diagnostics().iter().any(|item| {
+        item.message()
+            .is_some_and(|text| text.contains("conflicting totals"))
+    }));
     assert_eq!(
         result.page_responses()[0].result_sets()[1].rows()[0]
             .get_all("zs")

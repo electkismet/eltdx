@@ -48,4 +48,6 @@ fn main() -> Result<()> {
 
 交易日和统计日期可能不同。读取带 `Option` 的字段时保留缺失值。
 
+涨跌停状态和连板判断使用对应交易日的 A 股规则，并结合财务上市日期识别新股免限价期间。当前沪深主板为 10%，创业板和科创板为 20%，北交所为 30%。未知规则或缺少参考价时，相关字段会保留缺失值，诊断信息说明原因。日期生效范围、最小价格单位和上市日期缺失时的处理见[每日涨跌停价](daily-price-limits.md)。
+
 [查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/helpers/struct.HelperService.html#method.shortline_indicators)

@@ -91,7 +91,7 @@ def test_native_session_matches_original_fields_raw_and_transport_snapshot(trans
 def _catalog_data():
     records = []
     for name, filename, offset, length in (
-        (b" A\x00B ", b" report.txt ", 0xFFFFFFFF, 3),
+        (b" A\x00B ", b" report.txt\x00ignored.txt ", 0xFFFFFFFF, 3),
         (b"\xc9\xee\xff\xca\xd0", b"second.txt", 17, 8),
     ):
         record = bytearray(152)
@@ -139,7 +139,10 @@ def test_native_company_matches_original_gbk_byte_ranges_and_explicit_market(tra
             if method == "content":
                 assert actual == "深市"
             else:
-                assert actual[0].name == "AB"
+                # Both fixed-width fields end at the first NUL, including
+                # when the remaining field bytes contain printable garbage.
+                assert actual[0].name == "A"
+                assert actual[0].filename == "report.txt"
                 assert actual[0].start == 0xFFFFFFFF and actual[0].length == 3
                 assert actual[1].name == "深市"
         finally:

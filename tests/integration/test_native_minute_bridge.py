@@ -195,7 +195,7 @@ def test_native_minute_protocol_failure_keeps_original_text_class_and_cause(tran
         assert server.wait_for_handlers(1)
 
 
-def test_native_recent_default_date_uses_original_binding_date_selector() -> None:
+def test_native_recent_default_date_uses_twos_complement_calendar_selector() -> None:
     observed = []
     data, directory = _minute_payload("recent"), _directory(2)
     with ScriptedServer([_handler(0x0FEB, data, directory=directory, observed=observed)]) as server:
@@ -205,8 +205,10 @@ def test_native_recent_default_date_uses_original_binding_date_selector() -> Non
             result = client.minutes.recent(CODE)
             after = date.today()
             assert result.trading_date in (before, after)
-            assert result.date_selector_raw == 0xFED62304 - result.trading_date.toordinal()
-            assert int.from_bytes(observed[0][:4], "little") == result.date_selector_raw
+            calendar_date = int(result.trading_date.strftime("%Y%m%d"))
+            selector_bytes = struct.pack("<i", -calendar_date)
+            assert result.date_selector_raw == int.from_bytes(selector_bytes, "little")
+            assert observed[0][:4] == selector_bytes
         finally:
             client.close()
         assert server.wait_for_handlers(1)

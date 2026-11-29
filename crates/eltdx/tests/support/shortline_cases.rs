@@ -250,7 +250,7 @@ fn small_shortline_preserves_occurrences_server_dates_and_raw_without_category_s
         assert_eq!(row.alignment(), StatsAlignment::PreviousTradingDay);
         assert_eq!(row.free_float_shares().unwrap().value().as_f64(), 15000.0);
         assert_eq!(row.float_shares().unwrap().value().as_f64(), 20000.0);
-        assert_eq!(row.limit_status(), LimitStatus::UnknownRule);
+        assert_eq!(row.limit_status(), LimitStatus::NotAtLimit);
         assert!(row.ladder_level().is_none());
         assert!(row.open_volume_ratio().is_none());
         assert!(row.opening_rush().is_none());
@@ -380,7 +380,7 @@ fn category_loop_retains_valid_matches_and_marks_unresolved_supplements_failed()
 }
 
 #[test]
-fn unknown_rule_ladder_returns_explicit_unclassified_diagnostic_with_empty_rows() {
+fn classified_non_limit_stock_returns_empty_ladder_without_unknown_rule_diagnostic() {
     let stats = daily::stats_zip("20261116", "20261116");
     let server =
         hq_server::Server::start_all(move |request| usual_source(request, &stats)).unwrap();
@@ -395,7 +395,7 @@ fn unknown_rule_ladder_returns_explicit_unclassified_diagnostic_with_empty_rows(
         .limit_ladder(&query, &OperationOptions::default())
         .unwrap();
     assert!(table.rows().is_empty());
-    assert!(table
+    assert!(!table
         .meta()
         .diagnostics()
         .iter()
@@ -404,4 +404,122 @@ fn unknown_rule_ladder_returns_explicit_unclassified_diagnostic_with_empty_rows(
             && item.message().unwrap_or("").contains("1 input occurrences")));
     client.close().unwrap();
     server.finish().unwrap();
+}
+
+#[test]
+fn ladder_uses_only_current_available_directory_names_for_limit_rules() {
+    struct MarketClock(bool);
+    impl Clock for MarketClock {
+        fn unix_seconds(&self) -> eltdx::Result<i64> {
+            // 2026-11-16 00:00 UTC, or a date outside the fixture's target day.
+            Ok(if self.0 { 1_794_787_200 } else { 0 })
+        }
+    }
+    for (current, explicit, expected_rows, unclassified) in [
+        (true, false, 1, true),
+        (false, false, 4, false),
+        (true, true, 1, false),
+    ] {
+        let stats = daily::stats_zip("20261116", "20261116");
+        let server = hq_server::Server::start_all(move |request| {
+            if request.msg_type == 0x044d
+                && hq_server::directory_offset(request) == 0
+                && request.data[0] == 1
+            {
+                let mut payload = hq_server::directory(&[
+                    ("600000", 2),
+                    ("600001", 2),
+                    ("600002", 2),
+                    ("600003", 2),
+                ]);
+                let names: [&[u8]; 4] = [b"NTEST", b"CTEST", b"\xcd\xcb\xca\xd0TEST", b"TEST"];
+                for (row, name) in payload[2..].chunks_exact_mut(37).zip(names) {
+                    row[8..24].fill(0);
+                    row[8..8 + name.len()].copy_from_slice(name);
+                }
+                return payload;
+            }
+            if request.msg_type == 0x054c {
+                let codes = hq_server::snapshot_codes(request);
+                let mut payload = vec![0, 0];
+                payload.extend_from_slice(&(codes.len() as u16).to_le_bytes());
+                for code in codes {
+                    payload.push(1);
+                    payload.extend_from_slice(code.as_bytes());
+                    payload.extend_from_slice(&1_u16.to_le_bytes());
+                    // Last equals previous close. High touched the ordinary 10% limit.
+                    for value in [100_000, 0, 0, 10_000, 0, 0, 0, 0, 0] {
+                        hq_server::append_varint(&mut payload, value);
+                    }
+                    payload.extend_from_slice(&0_u32.to_le_bytes());
+                    for _ in 0..8 {
+                        hq_server::append_varint(&mut payload, 0);
+                    }
+                }
+                return payload;
+            }
+            if request.msg_type == 0x0010 {
+                let mut payload = usual_source(request, &stats);
+                // An unavailable IPO date requires the existing N/C name fallback.
+                for row in payload[2..].chunks_exact_mut(143) {
+                    row[19..23].fill(0);
+                }
+                return payload;
+            }
+            usual_source(request, &stats)
+        })
+        .unwrap();
+        let client = TdxClient::builder()
+            .endpoints(vec![server.address])
+            .pool_size(1)
+            .heartbeat_interval(None)
+            .clock(Arc::new(MarketClock(current)))
+            .build()
+            .unwrap();
+        let mut query = LadderQuery::new().with_include_touched(true).unwrap();
+        if explicit {
+            query = query
+                .with_selection(SecuritySelection::Explicit(vec!["sh600000"
+                    .parse()
+                    .unwrap()]))
+                .unwrap();
+        }
+        let table = client
+            .helpers()
+            .limit_ladder(
+                &query,
+                &OperationOptions::default().with_raw(RawPolicy::RetainPayload),
+            )
+            .unwrap();
+        assert_eq!(
+            table.rows().len(),
+            expected_rows,
+            "current={current} explicit={explicit}"
+        );
+        assert!(table
+            .rows()
+            .iter()
+            .all(|row| row.limit_status() == LimitStatus::Touched));
+        if current && !explicit {
+            assert_eq!(table.rows()[0].id().number(), "600003");
+            assert!(table.rows()[0]
+                .meta()
+                .raw()
+                .unwrap()
+                .payloads()
+                .iter()
+                .any(|payload| payload.windows(5).any(|window| window == b"NTEST")));
+        }
+        assert_eq!(
+            table
+                .meta()
+                .diagnostics()
+                .iter()
+                .any(|item| item.stage() == "ladder.unclassified"
+                    && item.message().unwrap_or("").contains("1 input occurrences")),
+            unclassified
+        );
+        client.close().unwrap();
+        server.finish().unwrap();
+    }
 }

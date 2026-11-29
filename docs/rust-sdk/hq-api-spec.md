@@ -268,7 +268,7 @@ Rust以TradeQuery.date显式分派今日/历史，避免十余个仅日期位置
 
 逐笔完整collect反转页序但不排序页内，同分钟多笔必须稳定，保留absolute_index与价格累加基准。转债逐笔沿用milli-yuan，不能套quote decimal4。opening_match逐页找首个非status8的09:25正式撮合；只有已EOF而未找到才Ok(None)，到cap仍Err。side原值0/1/2分别Buy/Sell/Neutral，其他保留Status；status5且15:05–15:30是盘后定价成交，仍属于实际成交，但没有Buy/Sell方向时不硬计入资金流。0x056A使用专属资源池/受owner控制，秒不截分钟。
 
-0FFC的 `MoneyFlowService::daily` 对应单个身份，`daily_many` 保留批量occurrence顺序，每个wire仍只发一个身份；调度工作块最多75项，实际并发不超过owner池/连接预算，不创建75个隐含连接。单值与批量共用同一算法，单值不是先造含一项的公开BatchOutcome再暴露给用户。空结果可按代码有限探测：每代码至多3个备用主机、整批至多min(n,8)×3，且受Rust额外32/总8秒更紧约束。A全空不能断言B空；确认源无数据返回空records，连接/协议错误仍按该域既定规则处理，不填零数据。Python保留旧次数作用域和fallback，不套Rust全局预算。当前Python today_batch在native socket/pool会抛 `ValueError("trade batch only supports historical ticks")`，仅execute的custom transport可回落。新Rust可新增合法今日列转换，但必须独立测试，桥接不能顺带消除旧报错。
+0FFC的 `MoneyFlowService::daily` 对应单个身份，`daily_many` 保留批量occurrence顺序，每个wire仍只发一个身份；调度工作块最多75项，实际并发不超过owner池/连接预算，不创建75个隐含连接。单值与批量共用同一算法，单值不是先造含一项的公开BatchOutcome再暴露给用户。空结果可按代码有限探测：每代码至多3个备用主机、整批至多min(n,8)×3，且受Rust额外32/总8秒更紧约束。A全空不能断言B空；确认源无数据返回空records，连接/协议错误仍按该域既定规则处理，不填零数据。Python保留旧次数作用域和fallback，不套Rust全局预算。Python today_batch与all_today_batch支持native socket/pool和固定连接代理，当日与历史DTO均可转换为TradeBatch。完整当日原生聚合共用一次Rust操作，按页顺序保留列块；仅execute的custom transport使用逐行接口回落。
 
 ## 8. Corporate、equity 与价格限制（T16）
 
@@ -569,7 +569,7 @@ fn main() -> Result<()> {
 | GBK与正文参数 | filename已核实GBK80字节、目录name64字节；损坏GBK、不可编码和内嵌NUL的旧处置与Rust拒绝/diagnostic需要三类差分语料。 | M72–73 |
 | ZIP/DBF | 选择内部实现、MSRV、license及压缩/展开/DBF记录语料通过；默认HQ依赖可用。不得等到P3才补。 | T17–18 |
 | 板块来源 | 默认Concept基于infoharbor；多级行业/Region必需定义/DBF的供给路径、日期/hash缓存有效性须样本验证；不承诺自动下载不存在的base.dbf。 | M96–97对应类别 |
-| 旧问题迁移 | today_batch原异常、市场统计位置关联、helper涨跌停冲突、finance失败缓存、普通/退市raw差异均保留旧对照；另批修复。 | Python兼容验收 |
+| 旧问题迁移 | today_batch原异常已修复并保留旧基线对照；市场统计位置关联、helper涨跌停冲突、finance失败缓存、普通/退市raw差异分别验收。 | Python兼容验收 |
 | 内存所有权 | 整批65535+2MiB输入检查、page raw共享、retire回收、三pin失败回滚、单demux推送分别量化验证。 | T11–18 |
 
 T11验收代码/快照/批量；T12双语言quote桥接与执行profile；T13所有bar/minute；T14trades/auction/0FFC/fund-flow；T15订阅；T16corporate/equity/calendar/limits；T17文件/公司/session/health/ZIP/DBF基础；T18完整HQ helpers、缓存与Python投影。每域至少一条**非空**SDK公开入口loopback及其故障、预算、raw对照，fixture期望不能从同一个待测parser即时生成。文档完整不代表这些实现或验证已完成。

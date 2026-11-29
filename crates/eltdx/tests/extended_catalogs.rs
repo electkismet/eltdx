@@ -1084,3 +1084,53 @@ fn source_bound_macro_bars_never_fails_over_after_its_directory_is_accepted() ->
     client.close()?;
     join(task)
 }
+
+#[test]
+fn clean_directory_does_not_reserve_replacement_diagnostics_for_every_field() -> Case {
+    let (endpoint, task) = peer(|mut stream| {
+        login(&mut stream)?;
+        let rows = vec![(3, "A", "name"); 1000];
+        scan(&mut stream, &rows, 1000)?;
+        eof(&mut stream)
+    })?;
+    let client = builder(endpoint)?
+        .with_max_operation_bytes(NonZeroUsize::new(1024 * 1024).unwrap())
+        .build()?;
+    let snapshot = client.instrument_catalog(
+        market(38),
+        &PageOptions::new(1000, 4, 2000)?,
+        &OperationOptions::default(),
+    )?;
+    assert!(snapshot.rows().is_empty());
+    assert_eq!(snapshot.global_count(), Some(1000));
+    client.close()?;
+    join(task)
+}
+
+#[test]
+fn replacement_diagnostics_are_reserved_before_directory_decoding() -> Case {
+    let (endpoint, task) = peer(|mut stream| {
+        login(&mut stream)?;
+        count(&mut stream, 1000)?;
+        directory_request(&mut stream, 0, 1000)?;
+        let mut body = directory_body(0, &vec![(3, "A", "name"); 1000])?;
+        for row in body[6..].chunks_exact_mut(64) {
+            row[5..40].fill(0xff);
+        }
+        frame(&mut stream, &body)?;
+        eof(&mut stream)
+    })?;
+    let client = builder(endpoint)?
+        .with_max_operation_bytes(NonZeroUsize::new(1024 * 1024).unwrap())
+        .build()?;
+    let error = client
+        .instrument_catalog(
+            market(38),
+            &PageOptions::new(1000, 4, 2000)?,
+            &OperationOptions::default(),
+        )
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::LimitExceeded);
+    client.close()?;
+    join(task)
+}

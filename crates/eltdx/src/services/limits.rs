@@ -127,6 +127,14 @@ impl LimitService {
         context.finish()?;
         Ok(result)
     }
+    /// Collects records until the server returns an empty page.
+    ///
+    /// Some servers return one record per page, so a full scan can exceed the
+    /// client's default eight-second operation timeout. Set an explicit budget
+    /// for the complete scan with
+    /// `OperationOptions::default().with_timeout(std::time::Duration::from_secs(60))`.
+    /// Exhausting a page, record or time budget returns an error. A successful
+    /// collection carries `EndEvidence::EmptyPage`.
     pub fn scan_special(
         &self,
         query: &SpecialLimitQuery,

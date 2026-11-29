@@ -80,8 +80,12 @@ pub fn shortline_indicator(
         callback(&scope, "_tenk")?.call1((aligned.get_item("prev_open_amount_10k")?,))?;
     let prior_volume =
         callback(&scope, "_round")?.call1((aligned.get_item("prev_open_volume_hand")?,))?;
-    let limit_status =
-        callback(&scope, "_limit_status")?.call1((&code, &quote, get(&security, "name")?))?;
+    let limit_status = callback(&scope, "_limit_status")?.call1((
+        &code,
+        &quote,
+        get(&security, "name")?,
+        &target,
+    ))?;
     let mut days = get(&stat, "limit_stat_days")?;
     let mut count = get(&stat, "limit_up_count_in_stat_days")?;
     let stat_date = callback(&scope, "_row_stats_date")?.call1((&stat, &stat2))?;

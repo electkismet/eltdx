@@ -134,7 +134,7 @@ mod stats;
 mod subscription;
 /// Approved limit-price policy evaluation with explicit unknown results.
 pub mod price_limits {
-    pub use crate::policy::limits::evaluate;
+    pub use crate::policy::limits::{evaluate, evaluate_with_context};
 }
 /// Pure corporate-action factor calculation; usable without a client or Python.
 pub mod equity {

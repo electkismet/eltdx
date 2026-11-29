@@ -1,9 +1,8 @@
 //! Explicit evidence for setup response boundaries and login decisions.
 //!
-//! The source contains setup/login requests, but no independently verified
-//! response association or positive/negative login payloads. These values let
-//! a verified profile supply those facts without inventing status bytes or
-//! treating a quiet socket as a frame boundary. They perform no I/O.
+//! MAC setup boundaries are caller-supplied. MAC-EX's default login parser
+//! follows the observed response shared by live accepted and rejected logins.
+//! Exact payload overrides remain available for other server profiles.
 use crate::ex::frame::{Association, FrameHeader};
 use crate::{Error, ErrorKind, Result};
 use bytes::Bytes;
@@ -256,13 +255,29 @@ impl LoginReplyRules {
         }
     }
 }
-/// A source-only default cannot promote an unrecognized production response
-/// to authentication success. The final evidence pass must supply a verified
-/// production classifier; synthetic rules are used only by authored fixtures.
+/// Custom profiles retain exact-payload matching. The default decodes the
+/// result field in the observed MAC-EX login record.
 pub(crate) fn require_login(rules: Option<&LoginReplyRules>, payload: &[u8]) -> Result<()> {
-    match rules {
-        Some(rules) => rules.require_accepted(payload),
-        None => Err(protocol("MAC-EX login response evidence is not configured")),
+    if let Some(rules) = rules {
+        return rules.require_accepted(payload);
+    }
+    // Captured 2026-11-29 on 116.205.135.205 and 116.205.143.214.
+    // Both successful and invalid-credential replies start with u32(1).
+    // Their common record has a 244-byte session/server prefix, a two-byte tag,
+    // u8 login result and a 52-byte client-address field. Timestamps, server
+    // data and address vary independently of the login result.
+    const RESULT_OFFSET: usize = 246;
+    const ADDRESS_LEN: usize = 52;
+    if payload.len() < RESULT_OFFSET + 1 + ADDRESS_LEN {
+        return Err(protocol("truncated MAC-EX login record"));
+    }
+    if payload[..4] != [1, 0, 0, 0] || payload[244..246] != [1, 0] {
+        return Err(protocol("unrecognized MAC-EX login record tag"));
+    }
+    match payload[RESULT_OFFSET] {
+        1 => Ok(()),
+        0 => Err(protocol("MAC-EX login was explicitly rejected")),
+        _ => Err(protocol("unrecognized MAC-EX login result")),
     }
 }
 fn evidence_label(value: &str) -> Result<()> {
@@ -391,5 +406,33 @@ mod tests {
         .is_err());
         assert!(LoginReplyRules::new(vec![Bytes::from_static(b"yes")], vec![], " ").is_err());
         assert!(require_login(None, b"yes").is_err());
+    }
+}
+
+#[cfg(test)]
+mod captured_login_tests {
+    use super::*;
+
+    #[test]
+    fn default_login_distinguishes_captured_success_from_invalid_credentials() {
+        let accepted = include_bytes!("../../tests/fixtures/mac_login_accepted.bin");
+        let rejected = include_bytes!("../../tests/fixtures/mac_login_rejected.bin");
+        assert_eq!(&accepted[..2], &rejected[..2]);
+        assert!(require_login(None, accepted).is_ok());
+        assert!(require_login(None, rejected).is_err());
+        assert!(require_login(None, &accepted[..298]).is_err());
+        let mut changed = accepted.to_vec();
+        // The public-address fields in both fixtures were replaced with TEST-NET-1.
+        // Dynamic timestamp and server-load bytes are deliberately not matched.
+        changed[60] = 47;
+        changed[83] ^= 1;
+        changed.extend_from_slice(&[0xaa; 4]);
+        assert!(require_login(None, &changed).is_ok());
+        changed[246] = 2;
+        assert!(require_login(None, &changed).is_err());
+        changed[246] = 1;
+        changed[244] = 2;
+        assert!(require_login(None, &changed).is_err());
+        assert!(require_login(None, &[1, 0]).is_err());
     }
 }

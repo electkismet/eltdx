@@ -217,6 +217,12 @@ class TradeApi(ApiBase):
                 ),
                 batch_size,
             )
+        if self._native_collect_arguments(code, None, page_size, include_raw, max_pages, bulk=True):
+            return self._transport.sdk_trade_read(
+                command_code("today_ticks"),
+                dict(code=code, start=0, count=page_size, include_raw=include_raw),
+                collect=True, opening=False, max_pages=_native_page_limit(max_pages), bulk=True,
+            )
         start = 0
         pages: list[TradeBatch] = []
         while True:
@@ -401,7 +407,7 @@ class TradeApi(ApiBase):
     def _native_collect_arguments(self, code, trading_date, page_size, include_raw, max_pages, *, bulk=False):
         # Replaced page methods and custom objects retain their per-page Python
         # evaluation/extension behavior; ordinary calls use the shared pager.
-        methods = ("history_batch",) if bulk else ("today", "history")
+        methods = ("today_batch", "history_batch") if bulk else ("today", "history")
         return (self._native_services and type(self) is TradeApi
                 and type(code) is str
                 and type(trading_date) in (type(None), str, int, bool, date, datetime)
@@ -423,7 +429,7 @@ class TradeApi(ApiBase):
 
 
 _NATIVE_TRADE_PAGE_METHODS = {
-    name: getattr(TradeApi, name) for name in ("today", "history", "history_batch")
+    name: getattr(TradeApi, name) for name in ("today", "history", "today_batch", "history_batch")
 }
 
 

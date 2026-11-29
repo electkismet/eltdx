@@ -1,4 +1,4 @@
-"""A 股价格限制兼容规则（共用 native 算术，保留原 Python 行为）。
+"""A 股价格限制规则，支持显式交易日和无日期调用。
 
 从 easy_tdx ``codec/price_rules.py`` 移植。``market`` 采用与 easy_tdx
 ``Market`` 枚举一致的数字约定：``0=深圳``、``1=上海``、``2=北京``。
@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from sys import modules as _MODULES
 
 _MARKET_SZ = 0
@@ -44,6 +45,8 @@ def compute_price_limits(
     name: str,
     pre_close: float,
     listed_days: int | None = None,
+    *,
+    trade_date: date | None = None,
 ) -> tuple[float | None, float | None]:
     """根据板块规则计算涨跌停价。
 
@@ -54,10 +57,14 @@ def compute_price_limits(
     Args:
         listed_days: 已上市交易天数（按交易日计，首日=1）。若提供该值，
             函数会按上市初期无涨跌幅限制规则优先返回 ``(None, None)``。
+        trade_date: 规则适用的交易日。提供后使用该日生效的规则。
+            省略时沿用无日期规则，其中主板 ST 为 5%，注册制板块为 20%。
     """
 
     from eltdx._native_abi import load_native
-    return load_native().mac_price_limits(market, code, name, pre_close, listed_days, _MODULES[__name__])
+    return load_native().mac_price_limits(
+        market, code, name, pre_close, listed_days, _MODULES[__name__], trade_date,
+    )
 
 
 __all__ = ["compute_price_limits", "get_no_limit_window_days"]

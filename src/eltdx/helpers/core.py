@@ -791,23 +791,25 @@ def _build_daily_price_limit(
     )
 
 
-def _new_stock_phase(ipo_date: Any | None, trade_date: Any, workdays: Any) -> bool:
-    """Return whether the instrument is within its first five listing days.
+def _new_stock_phase(
+    ipo_date: Any | None, trade_date: Any, workdays: Any, full_code: str | None = None,
+) -> bool:
+    """Check the listing exemption, with one trading day for Beijing stocks.
 
     A missing IPO date never causes a normal stock to be treated as a new stock.
     """
     from eltdx.transport.native import native_module
 
-    return native_module().daily_new_stock(ipo_date, trade_date, workdays)
+    return native_module().daily_new_stock(ipo_date, trade_date, workdays, full_code)
 
 
-def _price_limit_ratio(full_code: str, name: str | None) -> float | None:
+def _price_limit_ratio(full_code: str, name: str | None, trade_date: date | None = None) -> float | None:
     from eltdx.transport.native import native_module
 
-    return native_module().daily_limit_ratio(full_code)
+    return native_module().daily_limit_ratio(full_code, name, trade_date)
 
 
-def _price_limit_rule(full_code: str, name: str | None) -> str:
+def _price_limit_rule(full_code: str, name: str | None, trade_date: date | None = None) -> str:
     from eltdx.transport.native import native_module
 
-    return native_module().daily_limit_rule(full_code, name)
+    return native_module().daily_limit_rule(full_code, name, trade_date)

@@ -365,7 +365,20 @@ impl F10Client {
         self.endpoint(
             "f10.hk_analyst_forecast",
             Instant::now(),
-            || query.to_call(),
+            || {
+                let mut resolved = query.clone();
+                if resolved.start.is_none() || resolved.end.is_none() {
+                    let today = self.inner.local_date_clock.0.today()?;
+                    if resolved.start.is_none() {
+                        resolved.start = Some(today.add_days(-365)?);
+                    }
+                    if resolved.end.is_none() {
+                        resolved.end = Some(today);
+                    }
+                }
+                date_pair(resolved.start, resolved.end)?;
+                resolved.to_call()
+            },
             options,
         )
     }

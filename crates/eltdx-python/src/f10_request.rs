@@ -420,14 +420,10 @@ pub fn f10_input_endpoint<'py>(
         if !start.is_truthy()? || !end.is_truthy()? {
             let today = module.getattr("date")?.call_method0("today")?;
             if !start.is_truthy()? {
-                let replace = today.getattr("replace")?;
-                let year = py
-                    .import("operator")?
-                    .getattr("sub")?
-                    .call1((today.getattr("year")?, 1))?;
-                let kwargs = PyDict::new(py);
-                kwargs.set_item("year", year)?;
-                start = replace.call((), Some(&kwargs))?.call_method0("isoformat")?;
+                let delta = py.import("datetime")?.getattr("timedelta")?.call1((365,))?;
+                start = today
+                    .call_method1("__sub__", (delta,))?
+                    .call_method0("isoformat")?;
             }
             if !end.is_truthy()? {
                 end = today.call_method0("isoformat")?;

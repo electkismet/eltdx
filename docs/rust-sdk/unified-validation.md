@@ -577,3 +577,34 @@ Stage167 的同候选 Linux stable 原始日志和退出码已核对。`stats` �
 | T22 下载和完整性 | HQ `0x06B9` 列表与档案共用一条连接；达到配置的字节或分块数上限不等于 EOF。远端名单 hash 原样保留；测试刻意给出错误 size/hash，并验证真实来源与完成条件。 |
 
 原始报告定位、散列、Rust 具名日志行及 Python JUnit 节点见 `artifacts/unified/stage183-offline-financial-attempt01/verified.json`，SHA256 `a3cf5e2e88690d54c9af3db239c57a6bbfc0feb46b006cbe88377d32f3222058`。首轮证据提取使用了错误的统计目标计数，第二轮改为引用 Stage178 已核对的具名 ZIP 证据；原始测试结果未变。T21/T22 的本地条目据此归档；不推定真实行情或财报服务器、无 patch 消费已验证。
+
+## 2026-11-29 EX、MAC 与 MAC-EX 生产协议复验 { #live-protocol-2026-11-29 }
+
+本轮在本地修复工作树执行真实主站取样、失败应答取样、回环回归和公开 Rust 客户端复验。EX 使用 `116.205.143.214:7727`，MAC 使用 `121.36.248.138:7709`。MAC-EX 在 `116.205.135.205:7727` 与 `116.205.143.214:7727` 各取得两次成功登录，在前一主站以全零和全 FF 的 80B 凭据分别取得拒绝应答。成功和失败解压 body 均为 299B，前两个字节同为 `[1, 0]`，偏移 246 的结果分别为 1 和 0。默认解析器据此检查响应命令、前缀、两字节标记、结构长度和结果字段，动态时间、负载及地址独立变化。
+
+成功登录样本 `crates/eltdx/tests/fixtures/mac_login_accepted.bin` 与拒绝登录样本 `crates/eltdx/tests/fixtures/mac_login_rejected.bin`保留了用于判定的字节，客户端地址字段替换为 `192.0.2.1` 和 NUL 填充。偏移 244 的两字节只按观察到的结构标记校验，其正式字段名称及版本语义待协议证据确认。自定义 `LoginReplyRules` 继续支持完整应答精确匹配。
+
+EX 单证券报价实见 300B，保留后 150B 未解释字段。EX 当日和历史逐笔实见方向原值 512，按既有 `% 10000` 公式无法取得合法秒数，现保留原值、将时间对齐该分钟并记录诊断。`second()` 返回 None 可区分未知精度与真实零秒，HK 投影保留这一状态。方向位含义及真实亚分钟时间仍待独立证据。MAC K 线实见 `33 + 700 * 36 + 120 = 25353B`，末 120B 符合既有行情快照布局。偏移目录实见 17508B，包含 8B 标量及 500 条 35B 目录记录，小请求也取得 8B 标量格式。完整边界校验覆盖这两种格式及截断反例。
+
+MAC-EX 全目录本轮为 110752 条。字符字段预检改为栈缓冲，替换诊断仅按实际需要预留，保留原行与字符串预算以及默认 64MiB 限额。此前目录消费者因无效的最坏诊断累计预留而提前超限，修复后公开入口完成。
+
+公开 Rust 探针共 19 项成功，包含 EX 报价、当日逐笔、历史逐笔，MAC K 线、偏移目录，以及下列 14 个 MAC-EX 入口。K 线另以显式 count=700 与 Python 同参数复验，返回日期和样本值相符。Rust 默认 count=800 也成功返回 800 条。宏观代码使用实际目录中的 `1_GDP`。
+
+| MAC-EX 入口 | 本轮 Rust 结果 |
+| --- | --- |
+| connection | 登录、连接及关闭成功 |
+| instruments | 600 条 |
+| goods_count | 110752 |
+| goods_list | 600 条 |
+| quotes | 1 条 |
+| goods_quotes_list | 80 条 |
+| bars | 同参数 700 条，Rust 默认 800 条 |
+| tick_chart | 330 个分时点 |
+| chart_sampling | 84 条 |
+| transactions | 2000 条 |
+| all_transactions | 30287 条 |
+| macro_indicators | 219 条 |
+| macro_quotes | 1 条 |
+| macro_bars | 1 条 |
+
+14 个集成测试目标合计 218 条通过，EX 模块单元测试 12 条、MAC 模块单元测试 24 条通过，零失败。回归覆盖默认登录成功与真实拒绝、动态字段变化、未知标记或结果、错误命令身份、报价扩展保留、秒精度、K 线和偏移尾部完整性，以及目录分配预算。公开入口回环见 `crates/eltdx/tests/ex_session.rs`、`crates/eltdx/tests/mac_session.rs`，格式与预算断言见 `crates/eltdx/tests/ex_wire.rs`、`crates/eltdx/tests/mac_wire.rs`、`crates/eltdx/tests/extended_catalogs.rs`。主站结果仅覆盖本轮采样和上述方法，其他历史验收条目的证据范围沿用各自记录。

@@ -39,6 +39,7 @@ EXPECTED_TAGS = {
     "today_ticks",
     "historical_ticks",
     "historical_trade_batch",
+    "today_trade_batch",
     "trade_tick",
     "legacy_snapshots",
     "sparkline",

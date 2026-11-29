@@ -304,31 +304,56 @@ impl HelperService {
         ids.try_reserve(catalog.items().len())
             .map_err(allocation_error)?;
         ids.extend(catalog.items().iter().map(|security| security.id().clone()));
-        let quotes = self.quotes().legacy_in_context(&context, &ids)?;
+        crate::services::capture_existing_metadata(&context, &self.namespace, &ids)?;
         let pages = catalog
             .pages()
-            .checked_add(ids.len().div_ceil(300))
+            .checked_add(catalog.items().len().div_ceil(FULL_QUOTE_CHUNK))
             .ok_or_else(helper_overflow)?;
-        let meta = aggregate_meta(
-            &context,
-            &[catalog.meta().clone(), quotes.meta().clone()],
-            quotes.meta().source().metadata_version(),
-        )?;
+        let mut metas = Vec::new();
+        metas.try_reserve(1).map_err(allocation_error)?;
+        metas.push(catalog.meta().clone());
+        let mut metadata_version = catalog.meta().source().metadata_version();
         let mut selected = Vec::new();
-        selected.try_reserve(ids.len()).map_err(allocation_error)?;
-        // The quote service has already validated and restored input occurrences.
-        for (security, quote) in catalog.into_items().into_iter().zip(quotes.into_items()) {
-            match quote.state() {
-                BatchItemState::Present(quote) if quote.is_suspended() => selected.push(security),
-                BatchItemState::Present(_) => {}
-                BatchItemState::ConfirmedMissing(_) => {
-                    return Err(Error::new(
-                        ErrorKind::MissingData,
-                        "suspension classification is missing its required status quote",
-                    ))
+        selected
+            .try_reserve(catalog.items().len())
+            .map_err(allocation_error)?;
+        for (securities, ids) in catalog
+            .items()
+            .chunks(FULL_QUOTE_CHUNK)
+            .zip(full_quote_chunks(&ids))
+        {
+            let quotes = self.quotes().legacy_sparse_in_context(&context, ids)?;
+            let mut missing = Vec::new();
+            // The quote service validates and restores the input occurrences.
+            for (security, quote) in securities.iter().zip(quotes.items()) {
+                match quote.state() {
+                    BatchItemState::Present(quote) if quote.is_suspended() => {
+                        selected.push(security.clone());
+                    }
+                    BatchItemState::Present(_) => {}
+                    BatchItemState::ConfirmedMissing(_) => missing.push(security.id().to_string()),
                 }
             }
+            let mut quote_meta = quotes.meta().clone();
+            metadata_version = quote_meta.source().metadata_version();
+            if !missing.is_empty() {
+                quote_meta = quote_meta.with_diagnostic(Diagnostic::new(
+                    "hq.quotes",
+                    "helpers.suspended.missing_quotes",
+                    EnrichmentStatus::Unavailable,
+                    Some(ErrorKind::MissingData),
+                    Some(format!(
+                        "received {} of {} requested quote records, missing={}",
+                        ids.len() - missing.len(),
+                        ids.len(),
+                        missing.join(",")
+                    )),
+                ));
+            }
+            metas.try_reserve(1).map_err(allocation_error)?;
+            metas.push(quote_meta);
         }
+        let meta = aggregate_meta(&context, &metas, metadata_version)?;
         context.finish()?;
         Ok(Collected::new(
             selected,

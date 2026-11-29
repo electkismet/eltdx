@@ -195,3 +195,32 @@ fn raw_slot_decoder_preserves_signed_and_float_bits() {
     );
     assert_eq!(WireFloat::from_bits(0x7fc0_1234).bits(), 0x7fc0_1234);
 }
+
+#[test]
+fn bars_accept_snapshot_tail_without_treating_it_as_more_records() {
+    let mut payload = vec![0; 33 + 36 + 120];
+    payload[27..29].copy_from_slice(&1_u16.to_le_bytes());
+    payload[33..37].copy_from_slice(&20261127_u32.to_le_bytes());
+    payload[37..41].copy_from_slice(&34205_u32.to_le_bytes());
+    payload[69..].fill(0xa5);
+    let rows = decode_bars(&payload, MacPeriod::Seconds).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].date_raw, 20261127);
+    assert_eq!(rows[0].time_seconds, 34205);
+    assert!(decode_bars(&payload[..68], MacPeriod::Seconds).is_err());
+}
+
+#[test]
+fn kline_offsets_accept_additional_data_after_the_two_scalars() {
+    let mut payload = vec![0; 8 + 2 * 35];
+    payload[..8].copy_from_slice(&[0, 0, 1, 0, 2, 0, 0, 0]);
+    payload[8..].fill(0xa5);
+    assert_eq!(
+        mac::commands::decode_kline_offsets(&payload).unwrap(),
+        (256, 2)
+    );
+    assert!(mac::commands::decode_kline_offsets(&payload[..7]).is_err());
+    assert!(mac::commands::decode_kline_offsets(&payload[..payload.len() - 1]).is_err());
+    payload.push(0);
+    assert!(mac::commands::decode_kline_offsets(&payload).is_err());
+}

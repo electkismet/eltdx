@@ -29,8 +29,6 @@ class NativeTrades:
 
     def sdk_trade_batch(self, command, payload):
         self.calls.append(("batch", command, payload))
-        if command != 0x0FC6:
-            raise ValueError("trade batch only supports historical ticks")
         return self.result
 
     def sdk_trade_read(self, command, payload, **options):
@@ -98,12 +96,14 @@ def test_native_trade_bulk_keeps_single_page_and_collection_routes():
     assert transport.calls[1][3] == dict(collect=True, opening=False, max_pages=100, bulk=True)
 
 
-@pytest.mark.parametrize("method", ["today_batch", "all_today_batch"])
-def test_native_trade_today_bulk_retains_existing_rejection(method):
-    transport = NativeTrades()
-    with pytest.raises(ValueError, match="^trade batch only supports historical ticks$"):
-        getattr(TradeApi(transport, native_services=True), method)(CODE)
-    assert [call[0] for call in transport.calls] == ["batch"]
+@pytest.mark.parametrize("method,route", [("today_batch", "batch"), ("all_today_batch", "read")])
+def test_native_trade_today_bulk_uses_current_trade_routes(method, route):
+    batch = TradeBatch("sh", 1, "600001", 0, 1800, ((),), None)
+    transport = NativeTrades(batch)
+    assert getattr(TradeApi(transport, native_services=True), method)(CODE) is batch
+    assert transport.calls[0][:2] == (route, 0x0FC5)
+    if route == "read":
+        assert transport.calls[0][3] == dict(collect=True, opening=False, max_pages=100, bulk=True)
 
 
 @pytest.mark.parametrize("transport_type", [SocketTransport, PooledSocketTransport])
@@ -139,6 +139,27 @@ def test_native_trade_replaced_page_method_keeps_per_page_adapter(monkeypatch, a
     else:
         api.history = page
     result = api.all_history(CODE, DATE)
+    assert visited == [0, 2] and transport.calls == []
+    assert result.request_count == 2 and result.start == 0 and result.raw_payload == b""
+
+
+@pytest.mark.parametrize("at_class", [False, True])
+def test_native_today_bulk_replaced_page_method_keeps_per_page_adapter(monkeypatch, at_class):
+    transport = NativeTrades()
+    api = TradeApi(transport, native_services=True)
+    visited = []
+
+    def page(code, **kwargs):
+        visited.append(kwargs["start"])
+        ticks = (_tick(0), _tick(1)) if kwargs["start"] == 0 else ()
+        return TradeBatch.from_page(TradePage("sh", 1, "600001", kwargs["start"], 1800,
+                                             ticks, None, None, b"wire"))
+
+    if at_class:
+        monkeypatch.setattr(TradeApi, "today_batch", lambda self, *a, **kw: page(*a, **kw))
+    else:
+        api.today_batch = page
+    result = api.all_today_batch(CODE)
     assert visited == [0, 2] and transport.calls == []
     assert result.request_count == 2 and result.start == 0 and result.raw_payload == b""
 

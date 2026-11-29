@@ -257,3 +257,253 @@ fn continuation_checks_owner_size_and_metadata_before_send_and_collects_remainin
     server.finish()?;
     Ok(())
 }
+
+#[test]
+fn suspended_scan_covers_more_than_one_server_quote_batch() -> Result<(), Box<dyn std::error::Error>>
+{
+    let server = Server::start(|request| match request.msg_type {
+        0x044d => {
+            if directory_offset(request) != 0 {
+                return directory(&[]);
+            }
+            let numbers = (0..161).map(|n| format!("600{n:03}")).collect::<Vec<_>>();
+            directory(
+                &numbers
+                    .iter()
+                    .map(|number| (number.as_str(), 2))
+                    .collect::<Vec<_>>(),
+            )
+        }
+        0x053e => {
+            // Model the live endpoint's 80-record response capacity.
+            let records = request.data[10..]
+                .chunks_exact(7)
+                .take(80)
+                .collect::<Vec<_>>();
+            let mut response = vec![0, 0];
+            response.extend_from_slice(&(records.len() as u16).to_le_bytes());
+            for record in records {
+                let number = std::str::from_utf8(&record[1..]).unwrap();
+                let mut row = hq_server::legacy_prices(&[(number, 1000, 1000, 1000, 1000)]);
+                if number == "600160" {
+                    let status = row.len() - 10;
+                    row[status..status + 2].copy_from_slice(&0x20_u16.to_le_bytes());
+                }
+                response.extend_from_slice(&row[4..]);
+            }
+            response
+        }
+        _ => panic!("unexpected command {:04x}", request.msg_type),
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let rows = client
+        .codes()
+        .latest_suspended(Some(HqMarket::Shanghai), &OperationOptions::default())?;
+    assert_eq!(
+        rows.items()
+            .iter()
+            .map(|id| id.number())
+            .collect::<Vec<_>>(),
+        vec!["600160"]
+    );
+    let rows = client
+        .helpers()
+        .latest_suspended(Some(HqMarket::Shanghai), &OperationOptions::default())?;
+    assert_eq!(
+        rows.items()
+            .iter()
+            .map(|security| security.id().number())
+            .collect::<Vec<_>>(),
+        vec!["600160"]
+    );
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
+fn suspended_scan_reports_missing_quotes_without_classifying_them_as_suspended(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start(|request| match request.msg_type {
+        0x044d => match directory_offset(request) {
+            0 => directory(&[("600000", 2), ("600001", 2), ("600002", 2)]),
+            _ => directory(&[]),
+        },
+        0x053e => {
+            let mut reply = hq_server::legacy_prices(&[
+                ("600002", 1000, 1000, 1000, 1000),
+                ("600000", 1000, 1000, 1000, 1000),
+            ]);
+            let status = reply.len() - 10;
+            reply[status..status + 2].copy_from_slice(&0x20_u16.to_le_bytes());
+            reply
+        }
+        _ => panic!("unexpected command {:04x}", request.msg_type),
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let rows = client
+        .codes()
+        .latest_suspended(Some(HqMarket::Shanghai), &OperationOptions::default())?;
+    assert_eq!(
+        rows.items()
+            .iter()
+            .map(|id| id.number())
+            .collect::<Vec<_>>(),
+        vec!["600000"]
+    );
+    let missing = rows
+        .meta()
+        .diagnostics()
+        .iter()
+        .find(|item| item.stage() == "codes.suspended.missing_quotes")
+        .expect("missing quotes remain visible");
+    assert_eq!(
+        missing.status(),
+        eltdx::types::EnrichmentStatus::Unavailable
+    );
+    assert_eq!(missing.error_kind(), Some(ErrorKind::MissingData));
+    assert_eq!(
+        missing.message(),
+        Some("received 2 of 3 requested quote records, missing=sh600001")
+    );
+    let rows = client
+        .helpers()
+        .latest_suspended(Some(HqMarket::Shanghai), &OperationOptions::default())?;
+    assert_eq!(
+        rows.items()
+            .iter()
+            .map(|security| security.id().number())
+            .collect::<Vec<_>>(),
+        vec!["600000"]
+    );
+    assert!(rows.meta().diagnostics().iter().any(|item| item.stage()
+        == "helpers.suspended.missing_quotes"
+        && item.status() == eltdx::types::EnrichmentStatus::Unavailable
+        && item.message() == Some("received 2 of 3 requested quote records, missing=sh600001")));
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
+fn suspended_scan_handles_empty_quotes_and_rejects_foreign_or_excess_identities(
+) -> Result<(), Box<dyn std::error::Error>> {
+    for returned in [vec![], vec!["510300"], vec!["600000", "600000"]] {
+        let expected_missing = returned.is_empty();
+        let server = Server::start(move |request| match request.msg_type {
+            0x044d => match directory_offset(request) {
+                0 => directory(&[("600000", 2), ("510300", 2)]),
+                _ => directory(&[]),
+            },
+            0x053e => hq_server::legacy_prices(
+                &returned
+                    .iter()
+                    .map(|code| (*code, 1000, 1000, 1000, 1000))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => panic!("unexpected command {:04x}", request.msg_type),
+        })?;
+        let client = TdxClient::builder()
+            .endpoints(vec![server.address])
+            .heartbeat_interval(None)
+            .build()?;
+        let result = client
+            .codes()
+            .latest_suspended(Some(HqMarket::Shanghai), &OperationOptions::default());
+        if expected_missing {
+            let rows = result?;
+            assert!(rows.items().is_empty());
+            assert!(rows
+                .meta()
+                .diagnostics()
+                .iter()
+                .any(|item| item.stage() == "codes.suspended.missing_quotes"
+                    && item.message()
+                        == Some("received 0 of 1 requested quote records, missing=sh600000")));
+        } else {
+            assert_eq!(result.unwrap_err().kind(), ErrorKind::Protocol);
+        }
+        let helper = client
+            .helpers()
+            .latest_suspended(Some(HqMarket::Shanghai), &OperationOptions::default());
+        if expected_missing {
+            let rows = helper?;
+            assert!(rows.items().is_empty());
+            assert!(rows
+                .meta()
+                .diagnostics()
+                .iter()
+                .any(|item| item.stage() == "helpers.suspended.missing_quotes"
+                    && item.error_kind() == Some(ErrorKind::MissingData)));
+        } else {
+            assert_eq!(helper.unwrap_err().kind(), ErrorKind::Protocol);
+        }
+        client.close()?;
+        server.finish()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn suspended_helper_captures_all_market_metadata_before_quote_batches(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start(|request| match request.msg_type {
+        0x044d => {
+            if directory_offset(request) != 0 {
+                return directory(&[]);
+            }
+            match u16::from_le_bytes(request.data[..2].try_into().unwrap()) {
+                1 => {
+                    let numbers = (0..80).map(|n| format!("600{n:03}")).collect::<Vec<_>>();
+                    directory(
+                        &numbers
+                            .iter()
+                            .map(|code| (code.as_str(), 2))
+                            .collect::<Vec<_>>(),
+                    )
+                }
+                0 => directory(&[("000001", 2)]),
+                _ => directory(&[]),
+            }
+        }
+        0x053e => {
+            let records = request.data[10..]
+                .chunks_exact(7)
+                .take(80)
+                .collect::<Vec<_>>();
+            let mut reply = vec![0, 0];
+            reply.extend_from_slice(&(records.len() as u16).to_le_bytes());
+            for record in records {
+                let number = std::str::from_utf8(&record[1..]).unwrap();
+                let mut row = hq_server::legacy_prices(&[(number, 1000, 1000, 1000, 1000)]);
+                row[4] = record[0];
+                if record[0] == 0 {
+                    let status = row.len() - 10;
+                    row[status..status + 2].copy_from_slice(&0x20_u16.to_le_bytes());
+                }
+                reply.extend_from_slice(&row[4..]);
+            }
+            reply
+        }
+        _ => panic!("unexpected command {:04x}", request.msg_type),
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let rows = client
+        .helpers()
+        .latest_suspended(None, &OperationOptions::default())?;
+    assert_eq!(rows.items().len(), 1);
+    assert_eq!(rows.items()[0].id().market(), HqMarket::Shenzhen);
+    assert_eq!(rows.items()[0].id().number(), "000001");
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}

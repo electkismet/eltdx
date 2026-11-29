@@ -369,16 +369,18 @@ def _ladder_level(
     return native_module().shortline_ladder_level(stat_row, stats_date, target, previous, limit_status)
 
 
-def _limit_status(full_code: str, quote: Any | None, name: str | None) -> str:
+def _limit_status(
+    full_code: str, quote: Any | None, name: str | None, trade_date: date | None = None,
+) -> str:
     from eltdx.transport.native import native_module
 
-    return native_module().shortline_limit_status(full_code, quote, name, globals())
+    return native_module().shortline_limit_status(full_code, quote, name, globals(), trade_date)
 
 
-def _price_limit_ratio(full_code: str, name: str | None) -> float | None:
+def _price_limit_ratio(full_code: str, name: str | None, trade_date: date | None = None) -> float | None:
     from eltdx.transport.native import native_module
 
-    return native_module().shortline_limit_ratio(full_code, name)
+    return native_module().shortline_limit_ratio(full_code, name, trade_date)
 
 
 def _price_close(left: Any, right: Any, *, tolerance: float = 0.0051) -> bool:

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source_revision": "af471f1adf38757f6aa0188968db8110eb23f6ad",
-  "review": "Additive Rust SDK adapters only; frozen source baseline remains unchanged. Existing imported bindings, signatures, defaults, aliases, fields and exports remain checked.",
+  "review": "Additive Rust SDK adapters and dated price-rule options. Frozen source baseline remains unchanged. Existing parameters, defaults, aliases, fields and exports remain checked.",
   "modules": {
     "src/eltdx/_bar_time.py": {
       "imports": [
@@ -946,6 +946,111 @@
           "level": 0,
           "name": "modules",
           "asname": "_MODULES"
+        },
+        {
+          "source": "datetime",
+          "level": 0,
+          "name": "date",
+          "asname": null
+        }
+      ],
+      "optional_parameters": [
+        {
+          "before": {
+            "name": "compute_price_limits",
+            "async": false,
+            "signature": "compute_price_limits(market: int, code: str, name: str, pre_close: float, listed_days: int | None=None) -> tuple[float | None, float | None]",
+            "parameters": [
+              {
+                "name": "market",
+                "kind": "positional_or_keyword",
+                "annotation": "int",
+                "has_default": false,
+                "default_expr": null
+              },
+              {
+                "name": "code",
+                "kind": "positional_or_keyword",
+                "annotation": "str",
+                "has_default": false,
+                "default_expr": null
+              },
+              {
+                "name": "name",
+                "kind": "positional_or_keyword",
+                "annotation": "str",
+                "has_default": false,
+                "default_expr": null
+              },
+              {
+                "name": "pre_close",
+                "kind": "positional_or_keyword",
+                "annotation": "float",
+                "has_default": false,
+                "default_expr": null
+              },
+              {
+                "name": "listed_days",
+                "kind": "positional_or_keyword",
+                "annotation": "int | None",
+                "has_default": true,
+                "default_expr": "None"
+              }
+            ],
+            "returns": "tuple[float | None, float | None]",
+            "decorators": []
+          },
+          "after": {
+            "name": "compute_price_limits",
+            "async": false,
+            "signature": "compute_price_limits(market: int, code: str, name: str, pre_close: float, listed_days: int | None=None, *, trade_date: date | None=None) -> tuple[float | None, float | None]",
+            "parameters": [
+              {
+                "name": "market",
+                "kind": "positional_or_keyword",
+                "annotation": "int",
+                "has_default": false,
+                "default_expr": null
+              },
+              {
+                "name": "code",
+                "kind": "positional_or_keyword",
+                "annotation": "str",
+                "has_default": false,
+                "default_expr": null
+              },
+              {
+                "name": "name",
+                "kind": "positional_or_keyword",
+                "annotation": "str",
+                "has_default": false,
+                "default_expr": null
+              },
+              {
+                "name": "pre_close",
+                "kind": "positional_or_keyword",
+                "annotation": "float",
+                "has_default": false,
+                "default_expr": null
+              },
+              {
+                "name": "listed_days",
+                "kind": "positional_or_keyword",
+                "annotation": "int | None",
+                "has_default": true,
+                "default_expr": "None"
+              },
+              {
+                "name": "trade_date",
+                "kind": "keyword_only",
+                "annotation": "date | None",
+                "has_default": true,
+                "default_expr": "None"
+              }
+            ],
+            "returns": "tuple[float | None, float | None]",
+            "decorators": []
+          }
         }
       ]
     },
@@ -2311,6 +2416,16 @@
           "source": "eltdx.transport.native",
           "level": 0,
           "name": "native_module",
+          "asname": null
+        }
+      ]
+    },
+    "src/eltdx/serialization.py": {
+      "imports": [
+        {
+          "source": "datetime",
+          "level": 0,
+          "name": "time",
           "asname": null
         }
       ]

@@ -310,14 +310,14 @@ def _trade_page(value: Any) -> TradePage:
 
 
 def trade_batch_from_dto(dto: Any):
-    """Keep historical tick fields in blocks; do not construct TradeTick rows."""
+    """Keep trade tick fields in blocks; do not construct TradeTick rows."""
     from eltdx.models.trade_batch import TradeBatch
 
     tag, payload = _tuple(dto, "response", 2)
-    if tag not in {"historical_ticks", "historical_trade_batch"}:
-        raise TypeError("trade batch requires a historical_ticks response")
+    if tag not in {"today_ticks", "today_trade_batch", "historical_ticks", "historical_trade_batch"}:
+        raise TypeError("trade batch requires a trade ticks response")
     fields = _tuple(payload, "trade page", 9)
-    if tag == "historical_trade_batch":
+    if tag in {"today_trade_batch", "historical_trade_batch"}:
         blocks = tuple(_flat_records(block, "trade ticks", _TRADE_TICK_STRIDE)
                        for block in _tuple(fields[5], "trade blocks"))
     else:
