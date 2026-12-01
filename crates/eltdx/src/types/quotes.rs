@@ -193,6 +193,7 @@ pub struct Snapshot {
     unknown_after_outer_raw: Option<i64>,
     open_amount_raw: Option<i64>,
     open_amount: Amount,
+    tail_raw: Vec<u8>,
     bids: Vec<QuoteLevel>,
     asks: Vec<QuoteLevel>,
     meta: ResultMeta,
@@ -203,12 +204,14 @@ impl Snapshot {
         self.id.canonical_heap();
         super::memory::canonical_vec(&mut self.bids);
         super::memory::canonical_vec(&mut self.asks);
+        super::memory::canonical_vec(&mut self.tail_raw);
         self.meta.canonical_heap();
     }
     pub(crate) fn charge_heap(&self, charge: &mut super::memory::MemoryCharge) -> Result<()> {
         self.id.charge_heap(charge)?;
         charge.array::<QuoteLevel>(self.bids.capacity())?;
         charge.array::<QuoteLevel>(self.asks.capacity())?;
+        charge.add(self.tail_raw.capacity())?;
         self.meta.charge_heap(charge)
     }
     #[allow(clippy::too_many_arguments)]
@@ -252,6 +255,7 @@ impl Snapshot {
             unknown_after_outer_raw: None,
             open_amount_raw: None,
             open_amount,
+            tail_raw: Vec::new(),
             bids,
             asks,
             meta,
@@ -331,6 +335,17 @@ impl Snapshot {
     pub const fn open_amount(&self) -> Amount {
         self.open_amount
     }
+    /// Undecoded trailing bytes from the primary quote record, if present.
+    pub fn tail_raw(&self) -> &[u8] {
+        &self.tail_raw
+    }
+    pub(crate) fn with_tail_raw(mut self, tail: &[u8]) -> Result<Self> {
+        self.tail_raw
+            .try_reserve_exact(tail.len())
+            .map_err(crate::services::allocation_error)?;
+        self.tail_raw.extend_from_slice(tail);
+        Ok(self)
+    }
     pub fn bids(&self) -> &[QuoteLevel] {
         &self.bids
     }
@@ -341,8 +356,8 @@ impl Snapshot {
         &self.meta
     }
 
-    /// Full-quote enrichment changes exactly these fields. Original scalar
-    /// prices, wire words, event time and primary raw ranges remain untouched.
+    /// Full-quote enrichment takes the depth levels and both opening amount
+    /// fields from the refresh. Primary prices, time and raw ranges are retained.
     pub(crate) fn replace_depth(&mut self, depth: &Snapshot) -> Result<()> {
         if self.id != depth.id || depth.bids.len() < 5 || depth.asks.len() < 5 {
             return Err(Error::new(
@@ -361,6 +376,7 @@ impl Snapshot {
         self.bids = bids;
         self.asks = asks;
         self.open_amount = depth.open_amount;
+        self.open_amount_raw = depth.open_amount_raw;
         Ok(())
     }
 

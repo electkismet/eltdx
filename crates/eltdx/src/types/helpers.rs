@@ -86,12 +86,13 @@ impl DailyLimitsQuery {
     }
 }
 
-/// The target day is supplied by the current source. Each contributing row's
-/// actual date and units remain in meta; free float never substitutes circulation.
+/// A daily share capital row dated by the validated statistics resource.
+/// The target trading date can be later than the statistics date.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DailyShareCapital {
     pub(crate) id: SecurityId,
     pub(crate) trade_date: TradingDate,
+    pub(crate) target_trade_date: TradingDate,
     pub(crate) total: Option<Quantity>,
     pub(crate) circulating: Option<Quantity>,
     pub(crate) free_float: Option<Quantity>,
@@ -103,8 +104,13 @@ impl DailyShareCapital {
     pub fn id(&self) -> &SecurityId {
         &self.id
     }
+    /// Trading date of the validated statistics resource.
     pub const fn trade_date(&self) -> TradingDate {
         self.trade_date
+    }
+    /// Trading date supplied by the market data server.
+    pub const fn target_trade_date(&self) -> TradingDate {
+        self.target_trade_date
     }
     pub const fn total(&self) -> Option<Quantity> {
         self.total

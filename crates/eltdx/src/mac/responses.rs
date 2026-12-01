@@ -593,12 +593,7 @@ impl GoodsItem {
             text: info.code().into(),
             replaced,
         };
-        let numeric = info
-            .code()
-            .parse::<f32>()
-            .ok()
-            .filter(|value| value.is_finite())
-            .map(|value| WireFloat::from_bits(value.to_bits()));
+        let numeric = parse_derived_numeric_code(info.code());
         Self {
             name,
             category: u16::from(info.category()),
@@ -617,6 +612,31 @@ impl GoodsItem {
         }
     }
 }
+
+fn parse_derived_numeric_code(code: &str) -> Option<WireFloat> {
+    let code = code.trim();
+    let normalized;
+    let code = if code.contains('_') {
+        // Python's float conversion allows underscores between decimal digits.
+        let bytes = code.as_bytes();
+        for (index, byte) in bytes.iter().enumerate() {
+            if *byte == b'_'
+                && (index == 0
+                    || !bytes[index - 1].is_ascii_digit()
+                    || !bytes.get(index + 1).is_some_and(u8::is_ascii_digit))
+            {
+                return None;
+            }
+        }
+        normalized = code.replace('_', "");
+        normalized.as_str()
+    } else {
+        code
+    };
+    let value = code.parse::<f32>().ok().filter(|value| value.is_finite())?;
+    Some(WireFloat::from_bits(value.to_bits()))
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileMeta {
     pub(crate) offset: u32,

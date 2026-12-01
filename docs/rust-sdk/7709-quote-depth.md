@@ -36,6 +36,8 @@ fn main() -> Result<()> {
 
 ## 返回
 
+`snapshot().tail_raw()` 提供主行情记录末尾尚未解释的原始字节。合并五档时仍取自同一条主行情记录。
+
 返回 `BatchOutcome<FullQuote>`，分别检查每个证券的结果。请求和参数错误通过 `Result` 返回。
 
 批量返回保留输入顺序。通过 `state()` 区分 `Present` 和 `ConfirmedMissing`，`input_index()` 可映射回原输入。

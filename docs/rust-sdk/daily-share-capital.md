@@ -44,6 +44,8 @@ fn main() -> Result<()> {
 
 
 
+`trade_date()` 返回通过校验的统计文件日期，与 Python 的 `trade_date` 一致。`target_trade_date()` 返回行情服务器的交易日。统计文件可能来自前一个交易日。
+
 自由流通股本是独立字段。来源没有给数值时保持 `None`，用 `sources()` 和 `meta()` 核对来源。
 
 [查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/helpers/struct.HelperService.html#method.daily_share_capital)

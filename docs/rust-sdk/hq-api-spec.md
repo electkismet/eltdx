@@ -376,7 +376,7 @@ T17实施保护：保留逐响应来源的Rust资源下载最多65536个响应�
 
 | 类型 | 必需字段与含义 |
 | --- | --- |
-| `FullQuote` | `snapshot:Snapshot, depth_status:EnrichmentStatus, depth_source:Option<SourceStamp>, diagnostics:Vec<Diagnostic>`；snapshot主结果，更新两侧各至少5档才以refresh替换bids/asks及open_amount，未足5档保留原值并明示Unavailable。 |
+| `FullQuote` | `snapshot:Snapshot, depth_status:EnrichmentStatus, depth_source:Option<SourceStamp>, diagnostics:Vec<Diagnostic>`；snapshot主结果，更新两侧各至少5档才以refresh替换bids/asks及open_amount和open_amount_raw，未足5档保留原值并明示Unavailable。 |
 | `RealtimeRankRow` | `rank:usize, id, name:Option<String>, last/pre_close:Price, change_pct:Option<Ratio>, amount:Amount, volume:Quantity, opening_rush:Ratio, seal_amount:Amount, quote:CategoryQuote`；rank全结果从1累加。 |
 | `StockProfile` | `id, name:Option<String>, category:Option<SecurityCategory>, board:Option<SecurityBoard>, last/pre_close/open/high/low/change:Option<Price>, change_pct:Option<Ratio>, volume:Option<Quantity>, amount/open_amount:Option<Amount>, circulating/total_shares:Option<Quantity>, turnover:Option<Ratio>, circulating/total_market_value:Option<Amount>, eps:Option<Price>, ipo/updated:Option<TradingDate>, security:Option<Security>, quote:FullQuote, finance:Option<FinanceRecord>, meta`。 |
 
@@ -401,7 +401,7 @@ T18 profile/cache源码补充：`ProfileQuery::new()`默认启用security/financ
 
 | 类型 | 必需字段与含义 |
 | --- | --- |
-| `DailyShareCapital` | `id, trade_date:TradingDate, total/circulating/free_float:Option<Quantity>, finance_updated:Option<TradingDate>, sources:Vec<String>, meta`；股，free_float来自stat万股×10000，缺省None，不与circulating互相替补。 |
+| `DailyShareCapital` | `id, trade_date:TradingDate, target_trade_date:TradingDate, total/circulating/free_float:Option<Quantity>, finance_updated:Option<TradingDate>, sources:Vec<String>, meta`。`trade_date` 为统计文件日期，`target_trade_date` 为行情服务器交易日。`free_float` 来自统计文件，单位从万股转换为股，缺省 `None`。 |
 | `DailyPriceLimit` | `id, trade_date:TradingDate, name:Option<String>, reference_date:Option<TradingDate>, reference:Option<Price>, upper/lower:Option<Price>, rule:LimitRule, status:LimitStatus, reference_source:Option<String>, meta`。 |
 | `ShortlineTable` | `ids:Vec<SecurityId>, target/previous/stats_date:TradingDate, stats_path:String, stats_refreshed:bool, rows:Vec<ShortlineIndicator>, meta`。 |
 | `ShortlineIndicator` | `id, target/previous:TradingDate, stats_date:Option<TradingDate>, alignment:StatsAlignment, limit_status:LimitStatus, beta_60d/pe_ttm:Option<f64>, free_float_shares/float_shares:Option<Quantity>, previous_amount/previous_seal/previous2_seal/previous_open_amount:Option<Amount>, previous_open_volume:Option<Quantity>, limit_stat_days/limit_up_count/limit_streak/year_limit_up_days:Option<u32>, free_float_market_value/float_market_value:Option<Amount>, open_turnover/open_previous_amount/open_previous_seal/seal_to_float/open_change:Option<Ratio>, auction_previous_volume/seal_previous/open_volume_ratio/seal_to_amount:Option<Ratio>, board_text:Option<String>, ladder_level:Option<u32>, open/pre_close:Option<Price>, open_amount/seal_amount:Option<Amount>, open_volume:Option<Quantity>, opening_rush:Option<Ratio>, meta`。 |

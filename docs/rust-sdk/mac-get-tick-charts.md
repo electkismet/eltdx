@@ -43,4 +43,6 @@ fn query(client: &MacClient, id: MacInstrumentId) -> Result<()> {
 
 通过 `days()` 遍历日期，每天的 `date()` 与 `ticks()` 分别给出交易日和该日分时点。
 
+多日分时回包没有 `momentum` 字段。Rust 的 `tick.momentum()` 返回 `None`，Python 的 `tick.momentum` 使用默认值 `0.0`。
+
 [查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/mac/struct.MacClient.html#method.tick_charts)

@@ -1743,7 +1743,7 @@ fn project_snapshot(
     );
     let amount = unknown_amount(row.amount);
     let open_amount = cny_hundredths(row.open_amount_raw)?;
-    Ok(Snapshot::new(
+    Snapshot::new(
         id,
         row.active1,
         last,
@@ -1768,7 +1768,8 @@ fn project_snapshot(
         Some(row.unknown_after_time_raw),
         Some(row.unknown_after_outer_raw),
         Some(row.open_amount_raw),
-    ))
+    )
+    .with_tail_raw(&row.tail_raw)
 }
 
 fn project_legacy(
@@ -1989,7 +1990,7 @@ fn project_refresh_snapshot(
         .open_amount_raw
         .checked_mul(10)
         .ok_or_else(|| Error::new(ErrorKind::Protocol, "refresh opening amount overflows"))?;
-    Ok(Snapshot::new(
+    Snapshot::new(
         id,
         row.active,
         price_from_raw(raw.current, raw.wire_denominator, raw.divisor)?,
@@ -2021,7 +2022,8 @@ fn project_refresh_snapshot(
         None,
         Some(row.unknown_after_outer_raw),
         Some(row.open_amount_raw),
-    ))
+    )
+    .with_tail_raw(&row.tail_raw)
 }
 
 fn finite_amount(value: f64) -> Result<()> {

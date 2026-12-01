@@ -167,7 +167,7 @@ fn explicit_empty_is_lazy_and_still_honors_closed_cancelled_and_expired_entry() 
 }
 
 #[test]
-fn capital_uses_server_target_preserves_three_share_sources_and_reuses_or_refreshes_stats() {
+fn capital_reports_stats_date_preserves_three_share_sources_and_reuses_or_refreshes_stats() {
     let files = Arc::new(AtomicUsize::new(0));
     let observed = files.clone();
     let bytes = stats_zip("20261113", "20261113");
@@ -194,7 +194,8 @@ fn capital_uses_server_target_preserves_three_share_sources_and_reuses_or_refres
             .daily_share_capital(&query, &options)
             .unwrap();
         let row = &table.rows()[0];
-        assert_eq!(row.trade_date(), date(16));
+        assert_eq!(row.trade_date(), date(13));
+        assert_eq!(row.target_trade_date(), date(16));
         assert_eq!(row.total().unwrap().value().as_f64(), 30000.0);
         assert_eq!(row.circulating().unwrap().value().as_f64(), 20000.0);
         assert_eq!(row.free_float().unwrap().value().as_f64(), 15000.0);
@@ -343,6 +344,10 @@ fn daily_limits_applies_dated_rules_to_ordered_reference_and_reports_missing_ref
                 return reply;
             }
             match request.msg_type {
+                0x044d if hq_server::directory_offset(request) == 0 => {
+                    hq_server::directory(&[("600000", 2)])
+                }
+                0x044d => hq_server::directory(&[]),
                 0x000f => capital_changes(),
                 0x0010 => hq_server::finance(&[("600000", 2.0, 3.0, 0.0)]),
                 0x052d => {
@@ -371,7 +376,9 @@ fn daily_limits_applies_dated_rules_to_ordered_reference_and_reports_missing_ref
             .unwrap();
         let row = &table.rows()[0];
         assert!(matches!(row.rule(), LimitRule::Approved { .. }));
+        assert_eq!(row.name(), Some("TEST"));
         if missing {
+            assert_eq!(row.reference_source(), None);
             assert_eq!(row.status(), LimitStatus::MissingReference);
             assert!(row.upper().is_none());
             assert!(row.lower().is_none());
@@ -383,6 +390,10 @@ fn daily_limits_applies_dated_rules_to_ordered_reference_and_reports_missing_ref
             assert_eq!(row.lower().unwrap().as_f64(), 3.6);
             assert_eq!(row.reference_date(), Some(date(13)));
             assert_eq!(row.reference().unwrap().as_f64(), 4.0);
+            assert_eq!(
+                row.reference_source(),
+                Some("kline_unadjusted+capital_changes")
+            );
             assert!(row.meta().raw().unwrap().payloads().len() >= 3);
         }
         client.close().unwrap();
@@ -418,6 +429,7 @@ fn daily_limits_uses_financial_listing_date_for_registration_ipo_exemption() {
             return reply;
         }
         match request.msg_type {
+            0x044d => hq_server::directory(&[]),
             0x000f => {
                 let mut payload = 1_u16.to_le_bytes().to_vec();
                 payload.push(1);
@@ -456,6 +468,7 @@ fn daily_limits_uses_financial_listing_date_for_registration_ipo_exemption() {
     assert!(row.upper().is_none());
     assert!(row.lower().is_none());
     assert_eq!(row.reference().unwrap().as_f64(), 10.0);
+    assert_eq!(row.reference_source(), Some("kline_unadjusted"));
     assert!(row.meta().raw().unwrap().payloads().len() >= 4);
     client.close().unwrap();
     server.finish().unwrap();

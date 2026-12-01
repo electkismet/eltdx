@@ -40,4 +40,6 @@ fn query(client: &MacExClient) -> Result<()> {
 
 每条记录的 `actual_code()` 是后续查询使用的代码，`display_name()` 可能提供显示名称。
 
+`derived_numeric_code()` 返回从目录代码转换出的可选数值。比如 `9_930994` 转换为 `9930994`，`1_GDP` 返回 `None`。后续查询请传入 `actual_code()` 给出的完整字符串。
+
 [查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/mac/struct.MacExClient.html#method.macro_indicators)

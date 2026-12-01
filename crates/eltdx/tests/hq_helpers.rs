@@ -30,7 +30,10 @@ fn planned_finance_batches_do_not_consume_recovery_attempts() {
     let seen = finance_calls.clone();
     let server = hq_server::Server::start(move |request| match request.msg_type {
         0x044d if hq_server::directory_offset(request) == 0 => hq_server::directory(
-            &catalog.iter().map(|code| (code.as_str(), 2)).collect::<Vec<_>>(),
+            &catalog
+                .iter()
+                .map(|code| (code.as_str(), 2))
+                .collect::<Vec<_>>(),
         ),
         0x044d => hq_server::directory(&[]),
         0x054c => hq_server::snapshots(
@@ -151,12 +154,14 @@ fn full_quotes_batches_eighty_and_joins_reordered_depth_by_identity() {
             let mut codes = hq_server::snapshot_codes(request);
             observed.lock().unwrap().push((0x054c, codes.len()));
             codes.reverse();
-            hq_server::snapshots(
+            let mut payload = hq_server::snapshots(
                 &codes
                     .iter()
                     .map(|number| (number.as_str(), 1_000))
                     .collect::<Vec<_>>(),
-            )
+            );
+            payload.extend_from_slice(&[0xde, 0xad]);
+            payload
         }
         0x0547 => {
             let mut codes = hq_server::refresh_requests(request);
@@ -196,6 +201,13 @@ fn full_quotes_batches_eighty_and_joins_reordered_depth_by_identity() {
         let BatchItemState::Present(full) = item.state() else {
             panic!("required snapshot missing")
         };
+        #[cfg(feature = "serde")]
+        if index == 0 || index == 80 {
+            assert_eq!(
+                serde_json::to_value(full.snapshot()).unwrap()["tail_raw"],
+                serde_json::json!([0xde, 0xad])
+            );
+        }
         assert_eq!(full.snapshot().id(), id);
         assert_eq!(full.depth_status(), EnrichmentStatus::Succeeded);
         assert_eq!(full.snapshot().bids().len(), 5);

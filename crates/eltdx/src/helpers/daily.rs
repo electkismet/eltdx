@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use super::profile::shares;
-use super::service::HelperService;
+use super::service::{failed_diagnostic, optional_failure, HelperService};
 use crate::operation::{OperationContext, OperationOptions, WorkLimits};
 use crate::services::{
     aggregate_meta, allocation_error, checked_ids, is_a_share, CorporateService, KlineService,
@@ -110,6 +110,7 @@ impl HelperService {
                 id.clone(),
                 target,
                 previous,
+                stats_date,
                 stat_by_id.get(&id).copied(),
                 source.value.as_ref(),
                 row_meta,
@@ -148,10 +149,48 @@ impl HelperService {
             )
             .with_context("trade_date", format!("{}", query.trade_date())));
         }
-        let selected = self.select_in_context(&context, query.selection())?;
+        let mut selected = self.select_in_context(&context, query.selection())?;
         if selected.ids.is_empty() {
             context.finish()?;
             return Ok(Table::new(Vec::new(), selected.meta));
+        }
+        if matches!(query.selection(), SecuritySelection::Explicit(_)) {
+            let mut ids = HashSet::new();
+            ids.try_reserve(selected.ids.len())
+                .map_err(allocation_error)?;
+            ids.extend(selected.ids.iter());
+            let markets = MARKETS
+                .into_iter()
+                .filter(|market| selected.ids.iter().any(|id| id.market() == *market))
+                .collect::<Vec<_>>();
+            match self.codes().collect_in_context(
+                &context,
+                &markets,
+                &CodeScanQuery::new(),
+                |security| ids.contains(security.id()),
+            ) {
+                Ok(catalog) => {
+                    selected.meta = catalog.meta().clone();
+                    selected
+                        .securities
+                        .try_reserve(catalog.items().len())
+                        .map_err(allocation_error)?;
+                    selected.securities.extend(
+                        catalog
+                            .into_items()
+                            .into_iter()
+                            .map(|row| (row.id().clone(), row)),
+                    );
+                }
+                Err(error) => {
+                    optional_failure(&context, &error)?;
+                    selected.meta = selected.meta.with_diagnostic(failed_diagnostic(
+                        "hq.security_directory",
+                        "daily_limits.name",
+                        &error,
+                    ));
+                }
+            }
         }
         let service = KlineService::new(
             self.executor.clone(),
@@ -221,7 +260,7 @@ impl HelperService {
                 context.check_boundary(TimeoutPhase::Aggregate)
             })?;
             let reference_date = reference.map(|(date, _)| date);
-            let reference = adjusted_reference(
+            let (reference, reference_source) = adjusted_reference(
                 reference.map(|(_, price)| price),
                 &changes,
                 query.trade_date(),
@@ -300,7 +339,7 @@ impl HelperService {
                 lower: decision.lower(),
                 rule: decision.rule().clone(),
                 status,
-                reference_source: reference.map(|_| "unadjusted_daily+same_day_tag1".to_owned()),
+                reference_source: reference_source.map(str::to_owned),
                 meta,
             });
         }
@@ -392,6 +431,7 @@ fn build_shares(
     id: SecurityId,
     target: TradingDate,
     previous: TradingDate,
+    stats_date: TradingDate,
     stat: Option<&StatRow>,
     finance: Option<&FinanceRecord>,
     mut meta: ResultMeta,
@@ -453,7 +493,8 @@ fn build_shares(
     ));
     DailyShareCapital {
         id,
-        trade_date: target,
+        trade_date: stats_date,
+        target_trade_date: target,
         total,
         circulating,
         free_float,
@@ -501,9 +542,9 @@ fn adjusted_reference(
     changes: &CapitalChangeBlock,
     target: TradingDate,
     mut boundary: impl FnMut() -> Result<()>,
-) -> Result<Option<Price>> {
+) -> Result<(Option<Price>, Option<&'static str>)> {
     let Some(price) = reference else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let mut value = price.as_f64();
     let mut changed = false;
@@ -532,11 +573,13 @@ fn adjusted_reference(
             ));
         }
     }
-    Ok(Some(if changed {
-        Price::with_value_and_provenance(NumericValue::F64(value), ValueProvenance::WireRule)
+    if changed {
+        let price =
+            Price::with_value_and_provenance(NumericValue::F64(value), ValueProvenance::WireRule);
+        Ok((Some(price), Some("kline_unadjusted+capital_changes")))
     } else {
-        price
-    }))
+        Ok((Some(price), Some("kline_unadjusted")))
+    }
 }
 fn protocol(message: &str) -> Error {
     Error::new(ErrorKind::Protocol, message)
@@ -610,11 +653,13 @@ mod source_cases {
             finance.id().clone(),
             date(16),
             date(13),
+            date(13),
             Some(&stat(date(13), Some(1.5))),
             Some(&finance),
             ResultMeta::default(),
         );
-        assert_eq!(row.trade_date(), date(16));
+        assert_eq!(row.trade_date(), date(13));
+        assert_eq!(row.target_trade_date(), date(16));
         assert_eq!(row.total().unwrap().value().as_f64(), 30000.0);
         assert_eq!(row.circulating().unwrap().value().as_f64(), 20000.0);
         assert_eq!(row.free_float().unwrap().value().as_f64(), 15000.0);
@@ -631,6 +676,7 @@ mod source_cases {
             let row = build_shares(
                 finance.id().clone(),
                 date(16),
+                date(13),
                 date(13),
                 stat.as_ref(),
                 Some(&finance),
@@ -711,9 +757,10 @@ mod source_cases {
             1,
             ResultMeta::default(),
         );
-        let price = adjusted_reference(Some(prior.1), &changes, date(16), || Ok(()))
-            .unwrap()
-            .unwrap();
+        let (price, source) =
+            adjusted_reference(Some(prior.1), &changes, date(16), || Ok(())).unwrap();
+        assert_eq!(source, Some("kline_unadjusted+capital_changes"));
+        let price = price.unwrap();
         assert_eq!(price.as_f64(), 4.0); // ((10 - 1) / 2 - .5) / 1.
         let decision =
             crate::policy::limits::evaluate(changes.id(), date(16), Some(price)).unwrap();

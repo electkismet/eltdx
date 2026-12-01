@@ -271,7 +271,12 @@ fn empty_native_goods_fallback_preserves_actual_code_name_description_and_raw() 
         goods(&mut stream, 38, 0, 600, &[])?;
         scan(
             &mut stream,
-            &[(3, "A", "a"), (38, "X_A", "Actual Name")],
+            &[
+                (3, "A", "a"),
+                (38, "X_A", "Actual Name"),
+                (38, "9_930994", "Numeric"),
+                (38, "1__2", "Invalid"),
+            ],
             600,
         )?;
         eof(&mut stream)
@@ -284,11 +289,19 @@ fn empty_native_goods_fallback_preserves_actual_code_name_description_and_raw() 
     assert_eq!(row.display_name(), Some("Actual Name"));
     assert_eq!(row.description(), Some("desc"));
     assert_eq!(row.derived_numeric_code(), None);
+    let numeric = &page.rows()[1];
+    assert_eq!(numeric.actual_code(), "9_930994");
+    assert_eq!(
+        numeric.derived_numeric_code().unwrap().bits(),
+        9_930_994_f32.to_bits()
+    );
+    assert_eq!(numeric.code()[0].bits(), 9_930_994_f32.to_bits());
+    assert_eq!(page.rows()[2].derived_numeric_code(), None);
     assert_eq!(row.source_instrument().unwrap().record_raw()[63], 0xa5);
     assert!(diagnostic(page.meta(), "EmptyGoodsExFallback"));
     let raw = page.meta().raw().unwrap();
     assert_eq!(raw.payloads().len(), 4);
-    assert_eq!(raw.row_ranges(), &[(2, 70, 64)]);
+    assert_eq!(raw.row_ranges(), &[(2, 70, 64), (2, 134, 64), (2, 198, 64)]);
     client.close()?;
     join(task)
 }

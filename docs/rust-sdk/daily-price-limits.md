@@ -48,6 +48,8 @@ fn main() -> Result<()> {
 
 价格缺失时可结合 `status()`、`reference()` 和 `reference_date()` 判断参考价及计算状态。
 
+`name()` 返回证券目录中的当前名称。`reference_source()` 标明参考价来源，`kline_unadjusted` 表示取自未复权日线，`kline_unadjusted+capital_changes` 表示又应用了当日除权调整。
+
 ## 价格规则
 
 测试分支已接入带生效日期的 A 股规则。沪深主板通常为 10%，创业板和科创板为 20%，北交所为 30%。主板风险警示股票从 2026 年 7 月 6 日起采用 10%。更早日期的主板以及 2020 年 8 月 24 日以前的创业板需要当天的证券名称，才能区分风险警示状态。[上交所交易规则修订通知](https://www.sse.com.cn/lawandrules/sselawsrules2025/stocks/exchange/c/c_20260424_10816482.shtml) · [深交所交易规则修订通知](https://www.szse.cn/lawrules/rule/trade/current/t20260424_620190.html)

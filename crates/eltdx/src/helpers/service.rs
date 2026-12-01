@@ -724,9 +724,13 @@ mod source_cases {
     }
 
     #[test]
-    fn full_depth_replaces_only_levels_and_opening_amount() {
+    fn full_depth_replaces_levels_and_both_opening_amount_fields() {
         let primary = snapshot("600000", 1000, 1, 1, 0x054c);
-        let depth = snapshot("600000", 2000, 5, 5, 0x0547);
+        let depth = snapshot("600000", 2000, 5, 5, 0x0547).with_quote_wire_fields(
+            None,
+            Some(30),
+            Some(210),
+        );
         let full = merge_depth(primary.clone(), Some(&depth), None).unwrap();
         assert_eq!(full.depth_status(), EnrichmentStatus::Succeeded);
         let merged = full.snapshot();
@@ -745,7 +749,7 @@ mod source_cases {
         assert_eq!(merged.asks(), depth.asks());
         assert_eq!(merged.meta(), primary.meta());
         assert_eq!(merged.amount_wire_word(), primary.amount_wire_word());
-        assert_eq!(merged.open_amount_raw(), primary.open_amount_raw());
+        assert_eq!(merged.open_amount_raw(), depth.open_amount_raw());
         assert_eq!(merged.unknown_after_time_raw(), Some(19));
         assert_eq!(full.depth_source().unwrap().command(), Some(0x0547));
     }
