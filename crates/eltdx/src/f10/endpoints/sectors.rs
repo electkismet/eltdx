@@ -47,7 +47,7 @@ impl HyStageRiseQuery {
     pub fn new(code: IndustryCode) -> Self {
         Self {
             code,
-            flag: "e".to_owned(),
+            flag: "1m".to_owned(),
         }
     }
     pub fn code(&self) -> &IndustryCode {
@@ -98,7 +98,45 @@ impl HyMembersRankQuery {
     }
 }
 
-code_endpoint!(QhInventoryQuery, qh_inventory, FuturesCode, code, "CWServ.qhf9_sp_kcbg_kcbg", wire [Literal("1"), Code]);
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QhInventoryQuery {
+    code: FuturesCode,
+    dates: Option<(TradingDate, TradingDate)>,
+}
+impl QhInventoryQuery {
+    pub fn new(code: FuturesCode) -> Self {
+        Self { code, dates: None }
+    }
+    pub fn code(&self) -> &FuturesCode {
+        &self.code
+    }
+    pub fn with_date_range(mut self, start: TradingDate, end: TradingDate) -> Result<Self> {
+        date_pair(Some(start), Some(end))?;
+        self.dates = Some((start, end));
+        Ok(self)
+    }
+    #[doc(hidden)]
+    pub fn simple_template() -> super::SimpleEndpoint {
+        super::template::definition::<FuturesCode>(
+            "qh_inventory",
+            "CWServ.qhf9_sp_kcbg_kcbg",
+            &[Literal("1"), Code],
+        )
+    }
+    pub fn to_call(&self) -> Result<CallQuery> {
+        if let Some((start, end)) = self.dates {
+            super::template::native_named("qh_inventory", &self.code, "", |name| {
+                Ok(j(date_text(Some(if name == "start_date" {
+                    start
+                } else {
+                    end
+                }))))
+            })
+        } else {
+            super::template::native(Self::simple_template(), &self.code, "")
+        }
+    }
+}
 section_endpoint!(
     QhIndexInfoQuery,
     qh_index_info,
@@ -418,6 +456,7 @@ macro_rules! execute_query {
     )* } };
 }
 execute_query!(hy_stage_rise: HyStageRiseQuery, hy_members_rank: HyMembersRankQuery,
+    qh_inventory: QhInventoryQuery,
     qh_position_report: QhPositionReportQuery, qh_basis_spread: QhBasisSpreadQuery,
     qh_warehouse_receipt: QhWarehouseReceiptQuery, qh_variety_info: QhVarietyInfoQuery,
     qh_index_valuation: QhIndexValuationQuery, qh_weights: QhWeightsQuery);

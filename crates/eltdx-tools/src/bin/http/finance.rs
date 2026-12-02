@@ -52,19 +52,10 @@ fn wire(value: FinanceValue) -> Option<f32> {
 
 fn row(record_value: &FinanceRecord) -> Value {
     let values = FinanceField::ALL.map(|field| record_value.value(field).and_then(wire));
-    let mut info = Vec::with_capacity(136);
-    info.extend(values[0].unwrap_or_default().to_le_bytes());
-    info.extend(record_value.province().to_le_bytes());
-    info.extend(record_value.industry().to_le_bytes());
-    info.extend(record_value.updated_raw().to_le_bytes());
-    info.extend(record_value.ipo_raw().to_le_bytes());
-    for value in &values[1..] {
-        info.extend(value.unwrap_or_default().to_le_bytes());
-    }
     let mut result = identity(
         record_value.id(),
         json!({
-            "finance_info_raw": hex(&info), "province_raw": record_value.province(),
+            "finance_info_raw": hex(record_value.finance_info_raw()), "province_raw": record_value.province(),
             "industry_raw": record_value.industry(), "updated_date_raw": record_value.updated_raw(),
             "updated_date": date_value(record_value.updated()), "ipo_date_raw": record_value.ipo_raw(),
             "ipo_date": date_value(record_value.ipo()), "record_hex": record(record_value.meta(), 0),

@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.4"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.5"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, TdxClient};
@@ -42,8 +42,8 @@ fn main() -> Result<()> {
 
 每行的 `rank()`、`id()`、`name()` 和 `quote()` 分别提供排名、证券、名称和行情。请求失败时通过 `Result` 返回错误。
 
-
+`quote()` 返回分类行情 `CategoryQuote`。用 `row.quote().snapshot()` 读取价格、成交量和成交额，用 `row.quote().rise_speed_raw()` 等同名方法读取 Python 榜单中的原始字段。可读取的原始字段包括 `neg_price_raw`、`rise_speed_raw`、`short_turnover_raw`、`opening_rush_raw`、`extra_pair_raw` 和 `extra_meta_raw`。其中两个字节字段返回字节数组，`row.quote().snapshot().tail_raw()` 返回这条行情尾部的完整 56 个字节。
 
 `with_count(None)?` 会按预算扫描，把 `end()` 与结果一起检查。
 
-[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/helpers/struct.HelperService.html#method.realtime_rank)
+[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.5/eltdx/helpers/struct.HelperService.html#method.realtime_rank)

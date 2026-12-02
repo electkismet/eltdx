@@ -410,6 +410,41 @@ fn category_payload(min2_amount: f32, depth: f32, count: usize) -> Vec<u8> {
 }
 
 #[test]
+fn category_preserves_trailing_wire_fields() -> Result<(), Box<dyn std::error::Error>> {
+    let mut payload = category_payload(12.5, 2.0, 1);
+    let tail_start = payload.len() - 56;
+    payload[tail_start + 2..tail_start + 4].copy_from_slice(&(-123_i16).to_le_bytes());
+    payload[tail_start + 4..tail_start + 6].copy_from_slice(&456_i16.to_le_bytes());
+    payload[tail_start + 10..tail_start + 12].copy_from_slice(&(-78_i16).to_le_bytes());
+    payload[tail_start + 12..tail_start + 22].fill(0xa5);
+    payload[tail_start + 30..tail_start + 54].fill(0x5a);
+    let expected_tail = payload[tail_start..].to_vec();
+    let server = Server::start(move |request| match request.msg_type {
+        0x044d => catalog(request),
+        0x054b => payload.clone(),
+        _ => panic!("unexpected request"),
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let page = client
+        .quotes()
+        .category(&CategoryQuery::new(), &OperationOptions::default())?;
+    assert_eq!(page.items()[0].snapshot().tail_raw(), expected_tail);
+    let row = &page.items()[0];
+    assert_eq!(row.neg_price_raw(), 0);
+    assert_eq!(row.rise_speed_raw(), -123);
+    assert_eq!(row.short_turnover_raw(), 456);
+    assert_eq!(row.opening_rush_raw(), -78);
+    assert_eq!(row.extra_pair_raw(), &[0xa5; 10]);
+    assert_eq!(row.extra_meta_raw(), &[0x5a; 24]);
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
 fn category_rejects_nonfinite_required_numeric_values() -> Result<(), Box<dyn std::error::Error>> {
     for (min2_amount, depth) in [(f32::NAN, 0.0), (0.0, f32::INFINITY)] {
         let payload = category_payload(min2_amount, depth, 1);

@@ -481,6 +481,12 @@ pub struct CategoryQuote {
     volume_rise_speed: Ratio,
     two_minute_amount: Amount,
     depth: f64,
+    neg_price_raw: i64,
+    rise_speed_raw: i16,
+    short_turnover_raw: i16,
+    opening_rush_raw: i16,
+    extra_pair_raw: [u8; 10],
+    extra_meta_raw: [u8; 24],
     meta: ResultMeta,
 }
 
@@ -510,8 +516,55 @@ impl CategoryQuote {
             volume_rise_speed,
             two_minute_amount,
             depth,
+            neg_price_raw: 0,
+            rise_speed_raw: 0,
+            short_turnover_raw: 0,
+            opening_rush_raw: 0,
+            extra_pair_raw: [0; 10],
+            extra_meta_raw: [0; 24],
             meta,
         }
+    }
+    pub(crate) fn with_wire_fields(
+        mut self,
+        neg_price_raw: i64,
+        rise_speed_raw: i16,
+        short_turnover_raw: i16,
+        opening_rush_raw: i16,
+        extra_pair_raw: [u8; 10],
+        extra_meta_raw: [u8; 24],
+    ) -> Self {
+        self.neg_price_raw = neg_price_raw;
+        self.rise_speed_raw = rise_speed_raw;
+        self.short_turnover_raw = short_turnover_raw;
+        self.opening_rush_raw = opening_rush_raw;
+        self.extra_pair_raw = extra_pair_raw;
+        self.extra_meta_raw = extra_meta_raw;
+        self
+    }
+    /// Original signed price field carried by the category response.
+    pub const fn neg_price_raw(&self) -> i64 {
+        self.neg_price_raw
+    }
+    /// Rise speed before division by 100 into percentage points.
+    pub const fn rise_speed_raw(&self) -> i16 {
+        self.rise_speed_raw
+    }
+    /// Short turnover before division by 100 into percentage points.
+    pub const fn short_turnover_raw(&self) -> i16 {
+        self.short_turnover_raw
+    }
+    /// Opening rush before division by 100 into percentage points.
+    pub const fn opening_rush_raw(&self) -> i16 {
+        self.opening_rush_raw
+    }
+    /// Undecoded ten-byte pair in the category quote tail.
+    pub const fn extra_pair_raw(&self) -> &[u8; 10] {
+        &self.extra_pair_raw
+    }
+    /// Undecoded 24-byte metadata in the category quote tail.
+    pub const fn extra_meta_raw(&self) -> &[u8; 24] {
+        &self.extra_meta_raw
     }
     pub fn snapshot(&self) -> &Snapshot {
         &self.snapshot

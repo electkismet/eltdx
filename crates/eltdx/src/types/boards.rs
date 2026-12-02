@@ -8,6 +8,14 @@ use bytes::Bytes;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+impl super::Table<BoardQuote> {
+    /// Server context date used to prepare the board definitions and quotes.
+    /// This date does not establish freshness of local definition files.
+    pub const fn prepared_date(&self) -> Option<TradingDate> {
+        self.context_date
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum BoardCategory {
     #[default]

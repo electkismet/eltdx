@@ -298,13 +298,7 @@ impl HelperService {
             } else {
                 ChildPurpose::Page
             };
-            match corporate.finance_collect_in_context(
-                context,
-                chunk,
-                &query,
-                80,
-                purpose,
-            ) {
+            match corporate.finance_collect_in_context(context, chunk, &query, 80, purpose) {
                 Ok(batch) => {
                     if batch.len() != chunk.len() {
                         return Err(Error::new(
@@ -654,6 +648,7 @@ mod source_cases {
                         },
                     ),
                 ],
+                bytes::Bytes::new(),
                 ResultMeta::default(),
             )),
             status: EnrichmentStatus::Succeeded,

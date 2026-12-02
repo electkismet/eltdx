@@ -78,6 +78,12 @@ pub fn f10_collect<'py>(
     let mut total = py.None().into_bound(py);
     let mut page = 1_i64.into_pyobject(py)?.into_any();
     let mut snapshot_attempted = false;
+    let complete_snapshot = matches!(method, "board_members" | "index_tracking_products");
+    let record_limit = if method == "board_members" {
+        5000
+    } else {
+        10000
+    };
     collect_pages(
         1_usize,
         |&attempt| -> PyResult<Option<()>> {
@@ -99,8 +105,13 @@ pub fn f10_collect<'py>(
             for row in batch.try_iter()? {
                 py.check_signals()?;
                 let item = project(py, method, row?, constructor, &module)?;
-                if method == "board_members" {
-                    let key = item.getattr("record_key")?;
+                if method == "board_members" || (complete_snapshot && all_pages.is_truthy()?) {
+                    let key = if method == "board_members" {
+                        item.getattr("record_key")?
+                    } else {
+                        PyTuple::new(py, [item.getattr("code")?, item.getattr("market_id")?])?
+                            .into_any()
+                    };
                     if seen.contains(&key)? {
                         continue;
                     }
@@ -114,11 +125,11 @@ pub fn f10_collect<'py>(
             if !all_pages.is_truthy()? {
                 return Ok(Some(()));
             }
-            if method == "board_members" && !total.is_none() {
-                if total.gt(5000)? {
-                    return Err(pyo3::exceptions::PyRuntimeError::new_err(
-                        "F10 board total exceeds collection record limit (5000)",
-                    ));
+            if complete_snapshot && !total.is_none() {
+                if total.gt(record_limit)? {
+                    return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
+                        "F10 {method} collection total exceeds record limit ({record_limit})"
+                    )));
                 }
                 let expected = total.extract::<usize>()?;
                 if rows.len() >= expected {
@@ -126,7 +137,7 @@ pub fn f10_collect<'py>(
                 }
                 if attempt.into_pyobject(py)?.ge(&max_pages)? {
                     return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
-                        "F10 board collection is incomplete at request limit: collected {} of {expected}",
+                        "F10 {method} collection is incomplete at request limit: collected {} of {expected}",
                         rows.len(),
                     )));
                 }
@@ -151,14 +162,14 @@ pub fn f10_collect<'py>(
                 }
                 if batch.len()? < size.extract::<usize>()? || added == 0 {
                     return Err(pyo3::exceptions::PyRuntimeError::new_err(format!(
-                        "F10 board collection is incomplete: collected {} of {expected}",
+                        "F10 {method} collection is incomplete: collected {} of {expected}",
                         rows.len(),
                     )));
                 }
                 page = py.import("operator")?.getattr("iadd")?.call1((&page, 1))?;
                 return Ok(None);
             }
-            if method == "board_members" && !batch.is_truthy()? {
+            if complete_snapshot && !batch.is_truthy()? {
                 return Ok(Some(()));
             }
             if builtin(&module, "len")?.call1((&batch,))?.lt(&size)? || page.ge(&max_pages)? {
@@ -167,7 +178,7 @@ pub fn f10_collect<'py>(
             if !total.is_none() && builtin(&module, "len")?.call1((&rows,))?.ge(&total)? {
                 return Ok(Some(()));
             }
-            if method == "board_members" && added == 0 {
+            if complete_snapshot && added == 0 {
                 return Ok(Some(()));
             }
             page = py.import("operator")?.getattr("iadd")?.call1((&page, 1))?;

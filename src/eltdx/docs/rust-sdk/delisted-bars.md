@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.4"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.5"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, TdxClient, SecurityId};
@@ -62,4 +62,22 @@ let histories = service.delisted_collect_many(&[id.clone()], &query, &options)?;
 
 用 `bars().items()` 读取日线记录。每条包含开高低收和成交量额。
 
-[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/services/struct.KlineService.html#method.delisted_page)
+### 原始价格增量
+
+| Rust 方法 | Python 字段 | 含义 |
+| --- | --- | --- |
+| `open_delta_raw()` | `open_delta_raw` | 原始开盘价增量。 |
+| `close_delta_raw()` | `close_delta_raw` | 原始收盘价相对开盘价的增量。 |
+| `high_delta_raw()` | `high_delta_raw` | 原始最高价相对开盘价的增量。 |
+| `low_delta_raw()` | `low_delta_raw` | 原始最低价相对开盘价的增量。 |
+
+四个方法返回 `Option<i64>`，可以直接与 Python 同名字段核对。`price_deltas_raw()` 返回 `Option<[i64; 4]>`，数组顺序为开盘、收盘、最高、最低。读取这些字段无需开启完整回包保留。
+
+```rust
+for bar in series.bars().items().iter().take(5) {
+    println!("收盘价 {}，原始价格增量 {:?}",
+        bar.close().as_f64(), bar.price_deltas_raw());
+}
+```
+
+[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.5/eltdx/services/struct.KlineService.html#method.delisted_page)

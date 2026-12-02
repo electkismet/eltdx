@@ -132,7 +132,7 @@ fn international_mapped_and_page_templates_keep_wire_types() -> eltdx::Result<()
             "003".into(),
             "AAPL".into(),
             0_i64.into(),
-            0_i64.into()
+            20_i64.into()
         ])
     );
     Ok(())
@@ -203,8 +203,8 @@ fn named_input_and_dynamic_sector_wire_payloads_remain_typed() -> eltdx::Result<
             "001".into(),
             "00700".into(),
             "2Y".into(),
-            "".into(),
-            "".into()
+            "PE".into(),
+            "d".into()
         ])
     );
     Ok(())

@@ -367,7 +367,8 @@ class F10Client:
         ``CWServ.tdxf10_gg_sj``，Params ``["rzrq_sj", code, "0", code]``）；
         ``block_trades`` 大宗交易；``dragon_board`` 龙虎榜（``arg`` 默认 ``"2"``）；
         ``northbound`` 沪深股通；``limit_down`` 跌停分析；``limit_up`` 涨停分析（含涨停原因）；
-        ``bonds`` 可转债；``main_force`` 主力盘口；``reports`` 研报席位；
+        ``bonds`` 历史 zrq 栏目（业务含义和有效数据仍待核实）；
+        ``main_force`` 限售股或战略配售可出借数据；``reports`` 研报席位；
         ``kcb`` 科创板标记。
 
         资金流向不在此方法内，统一由 :meth:`eltdx.api.money_flow.MoneyFlowApi.history` 提供。
@@ -409,7 +410,7 @@ class F10Client:
         ``holdings_compare`` 重仓股变动；``holdings_rank`` 重仓排名；
         ``holding_summary`` 基金持仓汇总；``bond_allocation`` 债券配置；
         ``futures_allocation`` 期货持仓明细；``holdings`` 持股情况；
-        ``holdings_detail`` 持股明细；``holdings_changes`` 持有基金明细；
+        ``holdings_detail`` 持股明细；``holdings_changes`` 持有基金的可选报告期列表；
         ``fund_of_funds`` 下属基金资产；``finance`` 财务指标；``sales_info`` 费率；
         ``sales_announcements`` 销售公告；``sales_news`` 相关资讯；``etf`` 是否 ETF；
         ``margin`` ETF 融资融券；``ratings`` 基金评级（``arg`` 默认 ``"001"``）；
@@ -418,6 +419,12 @@ class F10Client:
         ``date`` 用于 ``industry_allocation`` / ``bond_allocation`` /
         ``futures_allocation``（未给时自动取最新报告期）；``etf`` / ``margin`` 未给
         ``date`` 时用 ``"3M"``。
+
+        ``seats`` 需要将报告期传给 ``arg``。先调用
+        ``client.call("CWServ.skef10_jj_jjzl", params=["4", code, "", "1", "1", "1"])``，
+        从返回的 ``T002`` 取日期，再调用
+        ``client.fund_report(code, section="seats", arg="20260630")``。
+        ``holdings_changes`` 适用于持有其它基金的基金，例如 ``160119``。
 
         返回模型：:class:`eltdx.f10.models.F10Response`。
         """
@@ -583,6 +590,8 @@ class F10Client:
         """美股市场行情（``skef10_mg_schq``）。
 
         section: ``001`` 行情 / ``003`` 资金流向。
+        page_size: 行情每页条数。资金流向时表示查询天数，默认 20，
+        官方页面提供 3、5、10、20、60 天。资金流向不使用 page。
         """
 
         from eltdx._native_abi import load_native
@@ -795,11 +804,16 @@ class F10Client:
         self,
         code: str,
         *,
-        sjfw: str = "",
-        tab_value: str = "",
-        hqzq: str = "",
+        sjfw: str = "1Y",
+        tab_value: str = "PE",
+        hqzq: str = "d",
     ) -> F10Response:
-        """港股深度分析·PE/PB band（``skef10_hk_sdfx_pepb_band``）。"""
+        """港股估值带，默认查询最近一年 PE 的日线。
+
+        ``sjfw`` 支持 ``1Y``、``3Y``、``5Y``、``10Y``，``tab_value``
+        支持 ``PE``、``PB``、``PS``、``PCF``，``hqzq`` 为 ``d`` 日线、
+        ``w`` 周线、``m`` 月线。显式传入的值原样发送。
+        """
 
         from eltdx._native_abi import load_native
 
@@ -856,8 +870,12 @@ class F10Client:
             self, "sb_name", code, None, _MODULES[__name__]
         )
 
-    def sb_profile(self, code: str, section: str = "001") -> F10Response:
-        """新三板公司概况（``skef10_sb_gsgk``）。section 为子标签。"""
+    def sb_profile(self, code: str, section: str = "gsjbqk") -> F10Response:
+        """新三板公司概况，默认 ``gsjbqk`` 公司基本情况。
+
+        其他 section 包括 ``gkfxxx`` 公开发行信息、``ygqk`` 员工情况、
+        ``ckggs`` 参控股公司。
+        """
 
         from eltdx._native_abi import load_native
 
@@ -865,8 +883,12 @@ class F10Client:
             self, "sb_profile", code, section, _MODULES[__name__]
         )
 
-    def sb_tips(self, code: str, section: str = "001") -> F10Response:
-        """新三板最新提示（``skef10_sb_zxts``）。section 为子标签。"""
+    def sb_tips(self, code: str, section: str = "gsds") -> F10Response:
+        """新三板最新提示，默认 ``gsds`` 公司大事。
+
+        其他 section 包括 ``gsxw`` 公司新闻、``gsgg`` 公司公告、
+        ``gddh`` 股东大会。
+        """
 
         from eltdx._native_abi import load_native
 
@@ -901,8 +923,12 @@ class F10Client:
             self, "sb_shareholders", code, section, _MODULES[__name__]
         )
 
-    def sb_compliance(self, code: str, section: str = "001") -> F10Response:
-        """新三板合规运营（``skef10_sb_hgyy``）。section 为子标签。"""
+    def sb_compliance(self, code: str, section: str = "wgycf") -> F10Response:
+        """新三板合规运营，默认 ``wgycf`` 违规与处罚。
+
+        其他 section 包括 ``wxh`` 问询函、``jlcf`` 纪律处分。
+        没有相应事件的公司可能返回空表。
+        """
 
         from eltdx._native_abi import load_native
 
@@ -910,8 +936,12 @@ class F10Client:
             self, "sb_compliance", code, section, _MODULES[__name__]
         )
 
-    def sb_dividend(self, code: str, section: str = "fh") -> F10Response:
-        """新三板分红融资（``skef10_sb_fhrz``）。section 为子标签。"""
+    def sb_dividend(self, code: str, section: str = "fhpx") -> F10Response:
+        """新三板分红融资（``skef10_sb_fhrz``）。
+
+        ``section`` 默认 ``fhpx`` 分红派息，也可选 ``zf`` 增发、
+        ``zqrz`` 债券融资或 ``jjrz`` 间接融资。
+        """
 
         from eltdx._native_abi import load_native
 
@@ -931,8 +961,11 @@ class F10Client:
             self, "sb_finance", code, section, _MODULES[__name__]
         )
 
-    def sb_business(self, code: str, section: str = "001") -> F10Response:
-        """新三板经营分析（``skef10_sb_jyfx``）。section 为子标签。"""
+    def sb_business(self, code: str, section: str = "zyyw") -> F10Response:
+        """新三板经营分析，默认 ``zyyw`` 主营业务。
+
+        其他 section 包括 ``khgys`` 客户与供应商、``jyps`` 经营评述。
+        """
 
         from eltdx._native_abi import load_native
 
@@ -940,8 +973,11 @@ class F10Client:
             self, "sb_business", code, section, _MODULES[__name__]
         )
 
-    def sb_major_events(self, code: str, section: str = "001") -> F10Response:
-        """新三板重大事项（``skef10_sb_zdsx``）。section 为子标签。"""
+    def sb_major_events(self, code: str, section: str = "gljy") -> F10Response:
+        """新三板重大事项，默认 ``gljy`` 关联交易。
+
+        ``sgcszc`` 查询收购出售资产。没有相应事件时可能返回空表。
+        """
 
         from eltdx._native_abi import load_native
 
@@ -949,8 +985,11 @@ class F10Client:
             self, "sb_major_events", code, section, _MODULES[__name__]
         )
 
-    def sb_news(self, code: str, section: str = "001") -> F10Response:
-        """新三板公司资讯（``skef10_sb_gszx``）。section 为子标签。"""
+    def sb_news(self, code: str, section: str = "gsxw") -> F10Response:
+        """新三板公司资讯，默认 ``gsxw`` 公司新闻。
+
+        ``gsgg`` 查询公司公告。
+        """
 
         from eltdx._native_abi import load_native
 
@@ -986,8 +1025,13 @@ class F10Client:
             self, "bond_profile", code, None, _MODULES[__name__]
         )
 
-    def bond_finance(self, code: str, section: str = "zcfzb") -> F10Response:
-        """可转债财务分析（``skef10_bond_kzz_cwfx``）。section 为子标签。"""
+    def bond_finance(self, code: str, section: str = "zcfz") -> F10Response:
+        """可转债财务报表（``skef10_bond_kzz_cwfx``）。
+
+        section 可选 ``zcfz`` 资产负债表（默认）、``lrb`` 利润表、
+        ``xjll`` 现金流量表。例如 ``bond_finance("113052", "lrb")``。
+        返回发行人的多期财务记录，列名和单元格保留服务端原值。
+        """
 
         from eltdx._native_abi import load_native
 
@@ -1100,13 +1144,17 @@ class F10Client:
             self, "gz_rating", code, section, _MODULES[__name__]
         )
 
-    def gz_finance(self, code: str) -> F10Response:
-        """国债财务分析（``skef10_bond_gz_cwfx``）。"""
+    def gz_finance(self, code: str, *, section: str | None = None) -> F10Response:
+        """国债财务分析（``skef10_bond_gz_cwfx``）。
+
+        section 可选 ``zcfz`` 资产负债表（默认）、``lrb`` 利润表、
+        ``xjll`` 现金流量表。参数按官方页面发送，服务端未提供资料时返回空表。
+        """
 
         from eltdx._native_abi import load_native
 
         return load_native().f10_simple_endpoint(
-            self, "gz_finance", code, None, _MODULES[__name__]
+            self, "gz_finance", code, "zcfz" if section is None else section, _MODULES[__name__]
         )
 
     def qyz_profile(self, code: str, section: str = "zqzl") -> F10Response:
@@ -1164,13 +1212,17 @@ class F10Client:
             self, "qyz_rate", code, None, _MODULES[__name__]
         )
 
-    def qyz_review(self, code: str) -> F10Response:
-        """公司债公司评述（``skef10_bond_qyz_gsps``）。"""
+    def qyz_review(self, code: str, *, section: str | None = None) -> F10Response:
+        """公司债公司评述（``skef10_bond_qyz_gsps``）。
+
+        section 可选 ``bdsm`` 财务指标变动说明（默认）、``fzhg`` 发展回顾、
+        ``wlzw`` 未来展望。返回表格中的 T001 为截至日期，T002 为评述正文。
+        """
 
         from eltdx._native_abi import load_native
 
         return load_native().f10_simple_endpoint(
-            self, "qyz_review", code, None, _MODULES[__name__]
+            self, "qyz_review", code, "bdsm" if section is None else section, _MODULES[__name__]
         )
 
     def gzhg_info(self, code: str) -> F10Response:
@@ -1204,13 +1256,18 @@ class F10Client:
             self, "zczq_profile", code, None, _MODULES[__name__]
         )
 
-    def zczq_finance(self, code: str) -> F10Response:
-        """ABS 财务分析（``skef10_bond_zczqh_cwfx``）。"""
+    def zczq_finance(self, code: str, *, section: str | None = None) -> F10Response:
+        """ABS 财务报表（``skef10_bond_zczqh_cwfx``）。
+
+        section 可选 ``zcfz`` 资产负债表（默认）、``lrb`` 利润表、
+        ``xjll`` 现金流量表。例如 ``zczq_finance("sz146998", section="lrb")``。
+        返回相关发行人的多期财务记录，部分证券可能没有资料。
+        """
 
         from eltdx._native_abi import load_native
 
         return load_native().f10_simple_endpoint(
-            self, "zczq_finance", code, None, _MODULES[__name__]
+            self, "zczq_finance", code, "zcfz" if section is None else section, _MODULES[__name__]
         )
 
     def zczq_rating(self, code: str, section: str = "pjzst") -> F10Response:
@@ -1226,7 +1283,11 @@ class F10Client:
         )
 
     def kjhz_profile(self, code: str) -> F10Response:
-        """可交换债债券概况（``skef10_bond_kjhz_zqgk``）。"""
+        """可交换债债券概况（``skef10_bond_kjhz_zqgk``）。
+
+        code 为六位债券代码，例如 ``132026``，也支持 ``sh132026``。
+        请求使用官方页面的债券资料栏目 ``zqzl``，返回发行、期限等概况字段。
+        """
 
         from eltdx._native_abi import load_native
 
@@ -1234,13 +1295,18 @@ class F10Client:
             self, "kjhz_profile", code, None, _MODULES[__name__]
         )
 
-    def kjhz_finance(self, code: str) -> F10Response:
-        """可交换债财务分析（``skef10_bond_kjhz_cwfx``）。"""
+    def kjhz_finance(self, code: str, *, section: str | None = None) -> F10Response:
+        """可交换债财务报表（``skef10_bond_kjhz_cwfx``）。
+
+        section 可选 ``zcfz`` 资产负债表（默认）、``lrb`` 利润表、
+        ``xjll`` 现金流量表。例如 ``kjhz_finance("132018", section="xjll")``。
+        返回发行人的多期财务记录，部分证券可能没有资料。
+        """
 
         from eltdx._native_abi import load_native
 
         return load_native().f10_simple_endpoint(
-            self, "kjhz_finance", code, None, _MODULES[__name__]
+            self, "kjhz_finance", code, "zcfz" if section is None else section, _MODULES[__name__]
         )
 
     def kjhz_interest(self, code: str, section: str = "fxqk") -> F10Response:
@@ -1347,8 +1413,12 @@ class F10Client:
             self, "hy_summary", hy, section, {}, _MODULES[__name__]
         )
 
-    def hy_stage_rise(self, hy: str, flag: str = "e") -> F10Response:
-        """行业阶段涨幅（``skef10_hy_jdzf``）。"""
+    def hy_stage_rise(self, hy: str, flag: str = "1m") -> F10Response:
+        """行业阶段涨幅（``skef10_hy_jdzf``）。
+
+        ``flag`` 默认 ``1m`` 近一个月，也可选 ``3m`` 近三个月、
+        ``1y`` 近一年或 ``3y`` 近三年。例如 ``hy_stage_rise("880301")``。
+        """
 
         from eltdx._native_abi import load_native
 
@@ -1414,7 +1484,11 @@ class F10Client:
         )
 
     def hy_fund_holdings(self, hy: str, section: str = "1") -> F10Response:
-        """行业基金持仓（``skef10_hy_hysj_jjzb``）。section 为子标签。"""
+        """行业经济指标（``skef10_hy_hysj_jjzb``）。
+
+        ``section="1"`` 返回指标列表。结果包括指标名称、数值、单位和更新日期。
+        方法名沿用历史名称，实际栏目为官方行业页面的“经济指标”。
+        """
 
         from eltdx._native_abi import load_native
 
@@ -1444,7 +1518,10 @@ class F10Client:
         )
 
     def hy_major_holders(self, hy: str) -> F10Response:
-        """行业某名单（``skef10_hy_hyyj_hymzgd``）。"""
+        """行业名家观点（``skef10_hy_hyyj_hymzgd``）。
+
+        返回观点标题、日期和正文，行业代码可通过 :meth:`hy_profile` 核实。
+        """
 
         from eltdx._native_abi import load_native
 
@@ -1528,15 +1605,29 @@ class F10Client:
             self, "qh_warehouse_receipt", code, None, {"date": date}, _MODULES[__name__]
         )
 
-    def qh_inventory(self, code: str) -> F10Response:
+    def qh_inventory(
+        self, code: str, *, start_date: str | None = None, end_date: str | None = None
+    ) -> F10Response:
         """期货库存报告（``CWServ.qhf9_sp_kcbg_kcbg``）。
 
-        注意：实测部分品种返回 0 行，参数形式可能因品种而异，
-        调用前建议先用 ``params`` 直接试探。
+        传入起止日期可查询指定区间，例如
+        ``qh_inventory("cu", start_date="20261125", end_date="20261201")``。
+        日期须成对提供，支持 ``YYYYMMDD`` 和 ``YYYY-MM-DD``。
         """
 
         from eltdx._native_abi import load_native
 
+        if start_date or end_date:
+            if not start_date or not end_date:
+                raise ValueError("start_date and end_date must be provided together")
+            start = _date_text(start_date)
+            end = _date_text(end_date)
+            if start > end:
+                raise ValueError("start_date must not be after end_date")
+            return load_native().f10_input_endpoint(
+                self, "qh_inventory", code, None,
+                {"start_date": start, "end_date": end}, _MODULES[__name__]
+            )
         return load_native().f10_simple_endpoint(
             self, "qh_inventory", code, None, _MODULES[__name__]
         )
@@ -1701,7 +1792,11 @@ class F10Client:
 
         底层 Entry 为 ``CWServ.skef10_zs_jbxx_gzbd``。这是 TQ
         ``get_trackzs_etf_info`` 的等价能力，但方向相反：给定指数代码，返回跟踪它的
-        全部产品；实测 ``000300`` 返回 299 只。
+        全部产品，数量随服务端数据变化。自动收集时先读取总数，再尝试一次取齐，
+        避免分页期间排序变化造成基金重复或漏项。服务器限制单次条数时继续有界分页，
+        按代码和市场识别重复产品。已知总数未收齐或耗尽请求预算时抛出
+        ``RuntimeError``。完整快照重取计入 ``max_pages``，最多收集 10000 只产品。
+        ``all_pages=False`` 只返回请求的第一页。
 
         Args:
             code: 指数代码。其余参数同 :meth:`index_members`。
@@ -2209,11 +2304,13 @@ class F10Client:
 
         return load_native().f10_object_alias(self, "stock_history_trend", code, {})
 
-    def stock_finance_weights(self, code: str, section: str = "zcfzb") -> F10Response:
-        """财务指标权重（``CWServ.tdxf10_gg_zxtscwbq``，最新提示页）。
+    def stock_finance_weights(self, code: str, section: str = "bmg") -> F10Response:
+        """财务标签指标（``CWServ.tdxf10_gg_zxtscwbq``，最新提示页）。
 
-        ``section`` 为财务报告期 key（由最新提示页的财务概况列表给出）。
-        实测部分 key 返回空——属数据缺失，调用前建议先取 ``digest``。
+        ``section`` 选择标签，默认 ``bmg`` 白马股，可选 ``jyg`` 绩优股、
+        ``jcg`` 绩差股、``qzg`` 权重股、``pjg`` 破净股、``lcg`` 蓝筹股、
+        ``ydm`` 预戴帽。返回该标签判定所需的原始财务指标，各标签字段不同。
+        例如 ``client.stock_finance_weights("601318", "pjg")`` 查询破净指标。
         """
 
         from eltdx._native_abi import load_native

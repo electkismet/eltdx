@@ -6,6 +6,14 @@ use super::{
 };
 use crate::{Error, ErrorKind, Result};
 
+impl super::Table<ShortlineIndicator> {
+    /// Target trading day established by the ladder's source handshake.
+    /// An explicitly empty selection performs no request and returns None.
+    pub const fn trade_date(&self) -> Option<TradingDate> {
+        self.context_date
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StatsAlignment {
     SameDay,

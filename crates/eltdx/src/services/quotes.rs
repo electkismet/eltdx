@@ -1924,7 +1924,8 @@ fn project_category(
         meta.clone(),
     )
     .with_amount_wire_word(row.amount_raw)
-    .with_quote_wire_fields(None, Some(row.after_outer_raw), Some(row.open_amount_raw));
+    .with_quote_wire_fields(None, Some(row.after_outer_raw), Some(row.open_amount_raw))
+    .with_tail_raw(&row.tail_raw)?;
     Ok(CategoryQuote::new(
         snapshot,
         bid,
@@ -1941,6 +1942,14 @@ fn project_category(
         ),
         f64::from(row.depth),
         meta,
+    )
+    .with_wire_fields(
+        row.neg_price_raw,
+        row.rise_speed_raw,
+        row.short_turnover_raw,
+        row.opening_rush_raw,
+        row.extra_pair_raw,
+        row.extra_meta_raw,
     ))
 }
 

@@ -668,6 +668,7 @@ fn project_finance(row: &WireFinance, id: SecurityId, meta: ResultMeta) -> Resul
         row.updated_date.map(date).transpose()?,
         row.ipo_date.map(date).transpose()?,
         values,
+        row.finance_info_raw.clone(),
         meta,
     ))
 }

@@ -360,6 +360,7 @@ pub struct FinanceRecord {
     updated_raw: u32,
     ipo_raw: u32,
     values: Vec<(FinanceField, FinanceValue)>,
+    finance_info_raw: bytes::Bytes,
     meta: ResultMeta,
 }
 impl FinanceRecord {
@@ -373,6 +374,7 @@ impl FinanceRecord {
         updated: Option<TradingDate>,
         ipo: Option<TradingDate>,
         values: Vec<(FinanceField, FinanceValue)>,
+        finance_info_raw: bytes::Bytes,
         meta: ResultMeta,
     ) -> Self {
         Self {
@@ -384,6 +386,7 @@ impl FinanceRecord {
             updated_raw,
             ipo_raw,
             values,
+            finance_info_raw,
             meta,
         }
     }
@@ -410,6 +413,10 @@ impl FinanceRecord {
     }
     pub fn values(&self) -> &[(FinanceField, FinanceValue)] {
         &self.values
+    }
+    /// Original finance block, including the source floating-point bit patterns.
+    pub fn finance_info_raw(&self) -> &bytes::Bytes {
+        &self.finance_info_raw
     }
     pub fn value(&self, field: FinanceField) -> Option<FinanceValue> {
         self.values

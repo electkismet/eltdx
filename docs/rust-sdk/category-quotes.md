@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.4"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.5"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, TdxClient};
@@ -45,4 +45,8 @@ fn main() -> Result<()> {
 
 不同分类可使用的排序方式取决于服务端。需要连续读取时，检查 `end()` 后按起点请求下一页。
 
-[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/services/struct.QuoteService.html#method.category)
+每条记录通过 `snapshot()` 读取价格、成交量和成交额。`rise_speed()`、`short_turnover()` 和 `opening_rush()` 返回已换算的比例值。需要核对服务器原值时，使用 `neg_price_raw()`、`rise_speed_raw()`、`short_turnover_raw()`、`opening_rush_raw()`、`extra_pair_raw()` 和 `extra_meta_raw()`，分别对应 Python 返回的同名字段。两个 `extra_..._raw()` 返回字节数组。
+
+`snapshot().tail_raw()` 保留这条行情尾部的全部 56 个字节。以上字段默认保留，可以用来核对解析结果。整份响应的原始包由操作选项中的 `RawPolicy` 控制。
+
+[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.5/eltdx/services/struct.QuoteService.html#method.category)

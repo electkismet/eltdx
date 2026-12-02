@@ -244,7 +244,7 @@ pub fn page_template<E>(
                 if equals("001")? {
                     &[Literal("001"), Code, Input("page"), Input("page_size")]
                 } else {
-                    &[Literal("003"), Code, Integer(0), Integer(0)]
+                    &[Literal("003"), Code, Integer(0), Input("page_size")]
                 },
             ),
             "company_news" => (
@@ -367,6 +367,16 @@ pub fn input_template(method: &str) -> Option<SimpleEndpoint> {
             "qh_basis_spread",
             "CWServ.qhf9_sp_jcjcfx",
             &[Section, Code, Input("period"), Literal(""), Literal("")],
+        ),
+        "qh_inventory" => definition::<FuturesCode>(
+            "qh_inventory",
+            "CWServ.qhf9_sp_kcbg_kcbg",
+            &[
+                Literal("1"),
+                Code,
+                DateInput("start_date"),
+                DateInput("end_date"),
+            ],
         ),
         "qh_warehouse_receipt" => definition::<FuturesCode>(
             "qh_warehouse_receipt",

@@ -381,23 +381,24 @@ def _capture_params(monkeypatch) -> tuple[F10Client, list]:
         ("gz_interest", ("019547",), "CWServ.skef10_bond_gz_fxqk", ("fxqk", "019547", "1")),
         ("gz_market_data", ("019547",), "CWServ.skef10_bond_gz_zjsj", ("dzjy", "019547", "1")),
         ("gz_rating", ("019547",), "CWServ.skef10_bond_gz_zjpj", ("dfzf", "019547", "1")),
-        ("gz_finance", ("019547",), "CWServ.skef10_bond_gz_cwfx", ("t", "019547", "1")),
+        ("gz_finance", ("019547",), "CWServ.skef10_bond_gz_cwfx", ("zcfz", "019547", "1")),
         # 企业债
         ("qyz_profile", ("122000",), "CWServ.skef10_bond_qyz_zqgk", ("zqzl", "122000", "1")),
         ("qyz_interest", ("122000",), "CWServ.skef10_bond_qyz_xjlfx", ("fxqk", "122000", "1")),
         ("qyz_guarantee", ("122000",), "CWServ.skef10_bond_qyz_zqdb", ("dbsm", "122000", "1")),
         ("qyz_rating", ("122000",), "CWServ.skef10_bond_qyz_zjpj", ("zjpjzst", "122000", "1")),
         ("qyz_rate", ("122000",), "CWServ.skef10_bond_qyz_zjlv", ("zqlv", "122000", "1")),
-        ("qyz_review", ("122000",), "CWServ.skef10_bond_qyz_gsps", ("122000", "1")),
+        ("qyz_review", ("122000",), "CWServ.skef10_bond_qyz_gsps", ("bdsm", "122000")),
         # 国债回购（无 sc）
         ("gzhg_info", ("204001",), "CWServ.skef10_bond_gzhg_zqxx", ("zqgk", "204001")),
         ("gzhg_quotes", ("204001",), "CWServ.skef10_bond_gzhg_zqxx", ("bpzs", "204001")),
         # 可交换债
-        ("kjhz_finance", ("127045",), "CWServ.skef10_bond_kjhz_cwfx", ("t", "127045")),
+        ("kjhz_finance", ("127045",), "CWServ.skef10_bond_kjhz_cwfx", ("zcfz", "127045")),
         ("kjhz_exchange", ("127045",), "CWServ.skef10_bond_kjhz_jhqk", ("jgtzzst", "127045")),
         ("kjhz_rate", ("127045",), "CWServ.skef10_bond_kjhz_zqll", ("zqll", "127045")),
         # ABS
-        ("zczq_finance", ("146001",), "CWServ.skef10_bond_zczqh_cwfx", ("t", "146001", "1")),
+        ("zczq_profile", ("146001",), "CWServ.skef10_bond_zczqh_zqgk", ("zqgk", "146001", "1")),
+        ("zczq_finance", ("146001",), "CWServ.skef10_bond_zczqh_cwfx", ("zcfz", "146001", "1")),
         # 通用条款/公告
         ("bond_terms", ("113043",), "CWServ.skef10_bond_kzz_lltk", ("hstk", "113043")),
         ("bond_bulletin", ("019547",), "CWServ.skef10_bond_zjzx", ("019547", "1")),
@@ -413,6 +414,13 @@ def test_bond_family_params(
     assert seen == [(entry, params)]
 
 
+@pytest.mark.parametrize("section", [None, "bdsm", "fzhg", "wlzw"])
+def test_qyz_review_section_params(monkeypatch, section: str | None) -> None:
+    client, seen = _capture_params(monkeypatch)
+    client.qyz_review("sz112001", section=section)
+    assert seen == [("CWServ.skef10_bond_qyz_gsps", (section or "bdsm", "112001"))]
+
+
 def test_bond_family_sc_suffix(monkeypatch) -> None:
     """显式 sz 前缀时 sc 必须为 '0'（防市场码错位）。"""
 
@@ -426,13 +434,19 @@ def test_bond_family_sc_suffix(monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_sb_dividend_defaults_to_official_dividend_section(monkeypatch) -> None:
+    client, seen = _capture_params(monkeypatch)
+    client.sb_dividend("430047")
+    assert seen == [("CWServ.skef10_sb_fhrz", ("430047", "fhpx"))]
+
+
 @pytest.mark.parametrize(
     "method,args,entry,params",
     [
         ("hy_summary", ("881319",), "CWServ.skef10_hy_hqtj", ("881319",)),
         ("hy_summary", ("881319", "hyzq"), "CWServ.skef10_hy_hyzq", ("881319",)),
         ("hy_summary", ("881319", "zszfb"), "CWServ.skef10_hy_zszfb", ("881319",)),
-        ("hy_stage_rise", ("881319",), "CWServ.skef10_hy_jdzf", ("881319", "e")),
+        ("hy_stage_rise", ("881319",), "CWServ.skef10_hy_jdzf", ("881319", "1m")),
         ("hy_profile", ("881319",), "CWServ.skef10_hy_hyzl_hyjs", ("881319",)),
         ("hy_commentary", ("881319",), "CWServ.skef10_hy_hyzl_hyplk", ("001", "881319")),
         ("hy_news", ("881319",), "CWServ.skef10_hy_zxdt", ("hydt", "881319")),
@@ -499,6 +513,8 @@ def test_hy_summary_unknown_section(monkeypatch) -> None:
         ("qh_warehouse_receipt", {"date": "20261020"},
          "CWServ.qhf9_sp_ckrb_ckrb", ("1", "rb", "20261020")),
         ("qh_inventory", {}, "CWServ.qhf9_sp_kcbg_kcbg", ("1", "rb")),
+        ("qh_inventory", {"start_date": "2026-11-25", "end_date": "20261201"},
+         "CWServ.qhf9_sp_kcbg_kcbg", ("1", "rb", "20261125", "20261201")),
         ("qh_variety_info", {"section": "pzjj"},
          "CWServ.qhf9_sp_pzzl_pzjj", ("rb", "1")),
         ("qh_variety_info", {"section": "hyjj"},

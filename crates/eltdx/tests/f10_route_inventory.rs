@@ -225,7 +225,7 @@ fn us_sections_keep_numeric_page_overrides_and_indicator_prefixes() -> Result<()
                 .with_page(9)?
                 .with_page_size(page)?
                 .to_call()?,
-            br#"["003","BRK.B",0,0]"#.as_slice(),
+            br#"["003","BRK.B",0,7]"#.as_slice(),
         ),
     ] {
         let RequestPayload::Params(params) = call.payload() else {
@@ -321,7 +321,7 @@ fn hong_kong_default_entry_inventory_preserves_five_digit_identity() -> Result<(
     request(
         HkPepbBandQuery::new(hk()?).to_call()?,
         "CWServ.skef10_hk_sdfx_pepb_band",
-        &["001", "00700", "", "", ""],
+        &["001", "00700", "1Y", "PE", "d"],
     );
     request(
         HkValuationQuery::new(hk()?).to_call()?,
@@ -409,12 +409,12 @@ fn third_board_default_entry_inventory() -> Result<()> {
     request(
         SbProfileQuery::new(sb()?).to_call()?,
         "CWServ.skef10_sb_gsgk",
-        &["430047", "001"],
+        &["430047", "gsjbqk"],
     );
     request(
         SbTipsQuery::new(sb()?).to_call()?,
         "CWServ.skef10_sb_zxts",
-        &["430047", "001"],
+        &["430047", "gsds"],
     );
     request(
         SbEventsQuery::new(sb()?).to_call()?,
@@ -434,12 +434,12 @@ fn third_board_default_entry_inventory() -> Result<()> {
     request(
         SbComplianceQuery::new(sb()?).to_call()?,
         "CWServ.skef10_sb_hgyy",
-        &["430047", "001"],
+        &["430047", "wgycf"],
     );
     request(
         SbDividendQuery::new(sb()?).to_call()?,
         "CWServ.skef10_sb_fhrz",
-        &["430047", "fh"],
+        &["430047", "fhpx"],
     );
     request(
         SbFinanceQuery::new(sb()?).to_call()?,
@@ -449,23 +449,37 @@ fn third_board_default_entry_inventory() -> Result<()> {
     request(
         SbBusinessQuery::new(sb()?).to_call()?,
         "CWServ.skef10_sb_jyfx",
-        &["430047", "001"],
+        &["430047", "zyyw"],
     );
     request(
         SbMajorEventsQuery::new(sb()?).to_call()?,
         "CWServ.skef10_sb_zdsx",
-        &["430047", "001"],
+        &["430047", "gljy"],
     );
     request(
         SbNewsQuery::new(sb()?).to_call()?,
         "CWServ.skef10_sb_gszx",
-        &["430047", "001"],
+        &["430047", "gsxw"],
     );
     request(
         SbIndustryCompareQuery::new(sb()?).to_call()?,
         "CWServ.skef10_sb_hybj",
         &["430047", "hyxx"],
     );
+    Ok(())
+}
+
+#[test]
+fn corporate_review_uses_the_selected_section_without_a_market_argument() -> Result<()> {
+    for section in ["bdsm", "fzhg", "wlzw"] {
+        request(
+            QyzReviewQuery::new(bond()?)
+                .with_section(SectionCode::new("qyz_review", section)?)?
+                .to_call()?,
+            "CWServ.skef10_bond_qyz_gsps",
+            &[section, "123001"],
+        );
+    }
     Ok(())
 }
 
@@ -479,7 +493,7 @@ fn bond_default_entry_inventory_keeps_market_parameter_positions() -> Result<()>
     request(
         BondFinanceQuery::new(bond()?).to_call()?,
         "CWServ.skef10_bond_kzz_cwfx",
-        &["zcfzb", "123001"],
+        &["zcfz", "123001"],
     );
     request(
         BondRatingQuery::new(bond()?).to_call()?,
@@ -524,7 +538,7 @@ fn bond_default_entry_inventory_keeps_market_parameter_positions() -> Result<()>
     request(
         GzFinanceQuery::new(bond()?).to_call()?,
         "CWServ.skef10_bond_gz_cwfx",
-        &["t", "123001", "0"],
+        &["zcfz", "123001", "0"],
     );
     request(
         QyzProfileQuery::new(bond()?).to_call()?,
@@ -554,7 +568,7 @@ fn bond_default_entry_inventory_keeps_market_parameter_positions() -> Result<()>
     request(
         QyzReviewQuery::new(bond()?).to_call()?,
         "CWServ.skef10_bond_qyz_gsps",
-        &["123001", "0"],
+        &["bdsm", "123001"],
     );
     request(
         GzhgInfoQuery::new(bond()?).to_call()?,
@@ -569,12 +583,12 @@ fn bond_default_entry_inventory_keeps_market_parameter_positions() -> Result<()>
     request(
         ZczqProfileQuery::new(bond()?).to_call()?,
         "CWServ.skef10_bond_zczqh_zqgk",
-        &["123001", "0"],
+        &["zqgk", "123001", "0"],
     );
     request(
         ZczqFinanceQuery::new(bond()?).to_call()?,
         "CWServ.skef10_bond_zczqh_cwfx",
-        &["t", "123001", "0"],
+        &["zcfz", "123001", "0"],
     );
     request(
         ZczqRatingQuery::new(bond()?).to_call()?,
@@ -584,12 +598,12 @@ fn bond_default_entry_inventory_keeps_market_parameter_positions() -> Result<()>
     request(
         KjhzProfileQuery::new(bond()?).to_call()?,
         "CWServ.skef10_bond_kjhz_zqgk",
-        &["123001", "0"],
+        &["zqzl", "123001"],
     );
     request(
         KjhzFinanceQuery::new(bond()?).to_call()?,
         "CWServ.skef10_bond_kjhz_cwfx",
-        &["t", "123001"],
+        &["zcfz", "123001"],
     );
     request(
         KjhzInterestQuery::new(bond()?).to_call()?,
@@ -644,7 +658,7 @@ fn industry_and_futures_default_entry_inventory() -> Result<()> {
     request(
         HyStageRiseQuery::new(industry()?).to_call()?,
         "CWServ.skef10_hy_jdzf",
-        &["881319", "e"],
+        &["881319", "1m"],
     );
     request(
         HyProfileQuery::new(industry()?).to_call()?,
@@ -779,6 +793,16 @@ fn industry_and_futures_switches_use_each_documented_wire_shape() -> Result<()> 
     );
     let date = TradingDate::new(2024, 6, 28)?;
     let end = TradingDate::new(2024, 7, 1)?;
+    request(
+        QhInventoryQuery::new(future()?)
+            .with_date_range(date, end)?
+            .to_call()?,
+        "CWServ.qhf9_sp_kcbg_kcbg",
+        &["1", "rb", "20240628", "20240701"],
+    );
+    assert!(QhInventoryQuery::new(future()?)
+        .with_date_range(end, date)
+        .is_err());
     for index in [false, true] {
         for (section, params) in [
             ("cjcc", vec!["1", "rb", "20240628"]),
@@ -931,7 +955,7 @@ fn ashare_default_single_request_inventory() -> Result<()> {
     request(
         AllotmentDetailsQuery::new(ashare()?, TradingDate::new(2024, 6, 30)?).to_call()?,
         "CWServ.tdxf10_gg_fhrz_zfhpmx",
-        &["zfpg", "600000", "20240630"],
+        &["zfpg", "600000", "2024-06-30"],
     );
     request(
         FinanceReportQuery::new(ashare()?).to_call()?,
@@ -1001,7 +1025,7 @@ fn ashare_default_single_request_inventory() -> Result<()> {
     request(
         StockFinanceWeightsQuery::new(ashare()?).to_call()?,
         "CWServ.tdxf10_gg_zxtscwbq",
-        &["600000", "zcfzb"],
+        &["600000", "bmg"],
     );
     Ok(())
 }
@@ -1787,6 +1811,30 @@ fn open_section_families_preserve_explicit_wire_selectors() -> Result<()> {
         "CWServ.skef10_bond_kzz_cwfx",
         [],
         ["123001"]
+    );
+    open!(
+        GzFinanceQuery,
+        "gz_finance",
+        bond()?,
+        "CWServ.skef10_bond_gz_cwfx",
+        [],
+        ["123001", "0"]
+    );
+    open!(
+        KjhzFinanceQuery,
+        "kjhz_finance",
+        bond()?,
+        "CWServ.skef10_bond_kjhz_cwfx",
+        [],
+        ["123001"]
+    );
+    open!(
+        ZczqFinanceQuery,
+        "zczq_finance",
+        bond()?,
+        "CWServ.skef10_bond_zczqh_cwfx",
+        [],
+        ["123001", "0"]
     );
     open!(
         BondRatingQuery,

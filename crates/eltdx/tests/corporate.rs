@@ -65,6 +65,28 @@ fn finance(rows: &[(&str, f32)]) -> Vec<u8> {
 }
 
 #[test]
+fn finance_preserves_original_info_bytes_without_payload_retention() {
+    let payload = finance(&[("600000", 1.25)]);
+    let expected = payload[9..].to_vec();
+    let server = hq_server::Server::start(move |_| payload.clone()).unwrap();
+    let client = client(&server);
+    let outcome = client
+        .corporate()
+        .finance(
+            &ids(&["600000"]),
+            &FinanceQuery::new(),
+            &OperationOptions::default(),
+        )
+        .unwrap();
+    let BatchItemState::Present(row) = outcome.items()[0].state() else {
+        panic!("finance record missing")
+    };
+    assert_eq!(row.finance_info_raw().as_ref(), expected);
+    assert!(row.meta().raw().is_none());
+    client.close().unwrap();
+}
+
+#[test]
 fn partial_capital_responses_consume_only_the_exact_ordered_prefix() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let captured = seen.clone();

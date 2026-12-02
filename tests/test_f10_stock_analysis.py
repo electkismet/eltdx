@@ -163,6 +163,16 @@ def test_stock_finance_weights(monkeypatch) -> None:
     assert seen == [("CWServ.tdxf10_gg_zxtscwbq", ("601318", "zcfzb"))]
 
 
+def test_stock_finance_weights_defaults_to_official_financial_tag(monkeypatch) -> None:
+    client = F10Client.__new__(F10Client)
+    seen: list[tuple[str, tuple]] = []
+    monkeypatch.setattr(
+        client, "params", lambda entry, *p: (seen.append((entry, p)) or MagicMock())
+    )
+    client.stock_finance_weights("601318")
+    assert seen == [("CWServ.tdxf10_gg_zxtscwbq", ("601318", "bmg"))]
+
+
 # ---------------------------------------------------------------------------
 # 与底层方法的对应关系（防改串）
 # ---------------------------------------------------------------------------

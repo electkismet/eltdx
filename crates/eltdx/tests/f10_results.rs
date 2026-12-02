@@ -1005,6 +1005,88 @@ fn board_snapshot_counts_against_request_budget() -> TestResult {
 }
 
 #[test]
+fn tracking_collection_uses_complete_snapshot_and_rejects_duplicate_funds() -> TestResult {
+    for capped in [false, true] {
+        let first = br#"{"ResultSets":[{"ColName":["N001","sc","N011"],"Content":[["510300",33,4.0],["030084",33,0.944]]},{"ColName":["zs"],"Content":[[3]]}]}"#;
+        let snapshot = br#"{"ResultSets":[{"ColName":["N001","sc","N011"],"Content":[["510300",33,4.0],["030084",33,0.944],["031394",33,1.0]]}]}"#;
+        let last =
+            br#"{"ResultSets":[{"ColName":["N001","sc","N011"],"Content":[["031394",33,1.0]]}]}"#;
+        let mut calls = vec![
+            (
+                "CWServ.skef10_zs_jbxx_gzbd".into(),
+                br#"{"Params":["000300","1","2"]}"#.to_vec(),
+                first.to_vec(),
+            ),
+            (
+                "CWServ.skef10_zs_jbxx_gzbd".into(),
+                br#"{"Params":["000300","1","3"]}"#.to_vec(),
+                if capped {
+                    first.to_vec()
+                } else {
+                    snapshot.to_vec()
+                },
+            ),
+        ];
+        if capped {
+            calls.push((
+                "CWServ.skef10_zs_jbxx_gzbd".into(),
+                br#"{"Params":["000300","2","2"]}"#.to_vec(),
+                last.to_vec(),
+            ));
+        }
+        let (url, worker) = fixture(calls)?;
+        let client = F10Client::builder().with_base_url(url).build()?;
+        let query =
+            IndexTrackingProductsQuery::new(AshareCode::new(F10MarketCode::new(1), "000300")?)
+                .with_page_size(std::num::NonZeroU32::new(2).unwrap())?;
+        let result = client.index_tracking_products(&query, &OperationOptions::default())?;
+        assert_eq!(
+            result
+                .rows()
+                .iter()
+                .filter_map(|row| row.code())
+                .collect::<Vec<_>>(),
+            vec!["510300", "030084", "031394"]
+        );
+        assert_eq!(result.count(), 3);
+        assert_eq!(result.total(), Some(3));
+        assert_eq!(result.completion(), CollectionCompletion::EndOfData);
+        client.close()?;
+        worker.join().map_err(|_| "fixture panicked")??;
+    }
+    Ok(())
+}
+
+#[test]
+fn tracking_duplicate_snapshot_cannot_count_as_complete() -> TestResult {
+    let first = br#"{"ResultSets":[{"ColName":["N001","sc","N011"],"Content":[["510300",33,4.0],["030084",33,0.944]]},{"ColName":["zs"],"Content":[[3]]}]}"#;
+    let duplicate = br#"{"ResultSets":[{"ColName":["N001","sc","N011"],"Content":[["510300",33,4.0],["030084",33,0.944],["030084","33",0.943]]}]}"#;
+    let (url, worker) = fixture(vec![
+        (
+            "CWServ.skef10_zs_jbxx_gzbd".into(),
+            br#"{"Params":["000300","1","2"]}"#.to_vec(),
+            first.to_vec(),
+        ),
+        (
+            "CWServ.skef10_zs_jbxx_gzbd".into(),
+            br#"{"Params":["000300","1","3"]}"#.to_vec(),
+            duplicate.to_vec(),
+        ),
+    ])?;
+    let client = F10Client::builder().with_base_url(url).build()?;
+    let query = IndexTrackingProductsQuery::new(AshareCode::new(F10MarketCode::new(1), "000300")?)
+        .with_page_size(std::num::NonZeroU32::new(2).unwrap())?
+        .with_max_pages(std::num::NonZeroU32::new(2).unwrap())?;
+    let error = client
+        .index_tracking_products(&query, &OperationOptions::default())
+        .unwrap_err();
+    assert_eq!(error.kind(), eltdx::ErrorKind::LimitExceeded);
+    client.close()?;
+    worker.join().map_err(|_| "fixture panicked")??;
+    Ok(())
+}
+
+#[test]
 fn tracking_identity_fallback_matches_python_code_prefixes() -> TestResult {
     let reply = br#"{"ResultSets":[{"ColName":["N001","sc"],"Content":[["010311",33],["019001",33],["124001",33],["130001",33],["127001",33],["010311",0],["510300",33],["012345",33],["invalid",33]]}]}"#;
     let (url, worker) = fixture(vec![(

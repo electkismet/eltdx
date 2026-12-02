@@ -646,7 +646,7 @@ def _import_bindings(imports):
 def _legacy_ast_projection(module, additions):
     """Remove only the exact reviewed SDK additions, preserving the old API."""
     current = _without_locations(module)
-    assert set(additions) <= {"imports", "replaced_imports", "class_members", "functions", "methods", "constructors", "all", "optional_parameters"}
+    assert set(additions) <= {"imports", "replaced_imports", "class_members", "functions", "methods", "constructors", "all", "optional_parameters", "optional_method_parameters", "method_defaults"}
     imports = _import_bindings(current["imports"])
     for approved in additions.get("replaced_imports", []):
         assert approved["after"] in imports, (current["path"], approved)
@@ -674,6 +674,39 @@ def _legacy_ast_projection(module, additions):
         }
         current["functions"][current["functions"].index(function)] = before
     classes = {item["name"]: item for item in current["classes"]}
+    for class_name, approvals in additions.get("method_defaults", {}).items():
+        methods = classes[class_name]["methods"]
+        for approved in approvals:
+            before, after = approved["before"], approved["after"]
+            method = next(item for item in methods if item["name"] == before["name"])
+            assert method == after, (current["path"], class_name, before["name"])
+            assert len(before["parameters"]) == len(after["parameters"])
+            for old, new in zip(before["parameters"], after["parameters"]):
+                assert {k: v for k, v in old.items() if k != "default_expr"} == {
+                    k: v for k, v in new.items() if k != "default_expr"
+                }
+                if old["default_expr"] != new["default_expr"]:
+                    assert old["has_default"] and isinstance(ast.literal_eval(new["default_expr"]), str)
+            assert {k: v for k, v in before.items() if k not in {"signature", "parameters"}} == {
+                k: v for k, v in after.items() if k not in {"signature", "parameters"}
+            }
+            methods[methods.index(method)] = before
+    for class_name, approvals in additions.get("optional_method_parameters", {}).items():
+        methods = classes[class_name]["methods"]
+        for approved in approvals:
+            before, after = approved["before"], approved["after"]
+            method = next(item for item in methods if item["name"] == before["name"])
+            assert method == after, (current["path"], class_name, before["name"])
+            assert after["parameters"][:len(before["parameters"])] == before["parameters"]
+            appended = after["parameters"][len(before["parameters"]):]
+            assert appended and all(
+                item["has_default"] and item["default_expr"] == "None"
+                and item["kind"] == "keyword_only" for item in appended
+            )
+            assert {k: v for k, v in before.items() if k not in {"signature", "parameters"}} == {
+                k: v for k, v in after.items() if k not in {"signature", "parameters"}
+            }
+            methods[methods.index(method)] = before
     for name, replacements in additions.get("class_members", {}).items():
         for approved in replacements:
             assert approved["before"]["name"] == approved["after"]["name"]
@@ -741,6 +774,37 @@ def test_optional_parameter_approval_preserves_existing_call_contract(index, cha
                "functions": [approved["after"]], "classes": []}
     with pytest.raises(AssertionError):
         _legacy_ast_projection(current, {"optional_parameters": [approved]})
+
+
+@pytest.mark.parametrize("index, changes", [
+    (1, {"annotation": "int"}),
+    (-1, {"has_default": False}),
+    (-1, {"default_expr": "'20261201'"}),
+])
+def test_optional_method_parameter_approval_preserves_existing_call_contract(index, changes):
+    artifact = json.loads(SDK_ADDITIONS.read_text(encoding="utf-8"))
+    approved = artifact["modules"]["src/eltdx/f10/client.py"]["optional_method_parameters"]["F10Client"][0]
+    approved["after"]["parameters"][index].update(changes)
+    current = {"path": "src/eltdx/f10/client.py", "imports": [], "functions": [],
+               "classes": [{"name": "F10Client", "methods": [approved["after"]]}]}
+    with pytest.raises(AssertionError):
+        _legacy_ast_projection(current, {"optional_method_parameters": {"F10Client": [approved]}})
+
+
+@pytest.mark.parametrize("index, changes", [
+    (1, {"annotation": "int"}),
+    (-1, {"has_default": False}),
+    (-1, {"kind": "positional_or_keyword"}),
+    (-1, {"default_expr": "123"}),
+])
+def test_method_default_approval_preserves_other_parameters(index, changes):
+    artifact = json.loads(SDK_ADDITIONS.read_text(encoding="utf-8"))
+    approved = artifact["modules"]["src/eltdx/f10/client.py"]["method_defaults"]["F10Client"][0]
+    approved["after"]["parameters"][index].update(changes)
+    current = {"path": "src/eltdx/f10/client.py", "imports": [], "functions": [],
+               "classes": [{"name": "F10Client", "methods": [approved["after"]]}]}
+    with pytest.raises(AssertionError):
+        _legacy_ast_projection(current, {"method_defaults": {"F10Client": [approved]}})
 
 
 def test_runtime_enum_snapshot_ignores_python_enum_factory_details() -> None:

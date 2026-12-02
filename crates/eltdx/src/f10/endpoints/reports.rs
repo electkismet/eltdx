@@ -19,7 +19,7 @@ code_endpoint!(AllotmentDatesQuery, allotment_dates, AshareCode, code, "CWServ.t
 section_endpoint!(ProfitForecastQuery, profit_forecast, AshareCode, "ylyctj", code, section, "CWServ.tdxf10_gg_ybpj", wire [Code, Section]);
 section_endpoint!(RankingDetailQuery, ranking_detail, AshareCode, "scpmdela", code, section, "CWServ.tdxf10_gg_zxts_rqpm", wire [Code, Section]);
 section_endpoint!(HotTopicsQuery, hot_topics, AshareCode, "zttzbkz", code, section, "CWServ.tdxf10_gg_rdtc", wire [Code, Section]);
-section_endpoint!(StockFinanceWeightsQuery, stock_finance_weights, AshareCode, "zcfzb", code, section, "CWServ.tdxf10_gg_zxtscwbq", wire [Code, Section]);
+section_endpoint!(StockFinanceWeightsQuery, stock_finance_weights, AshareCode, "bmg", code, section, "CWServ.tdxf10_gg_zxtscwbq", wire [Code, Section]);
 
 macro_rules! section_base {
     ($name:ident, $method:literal, $default:literal, {$($field:ident: $ty:ty = $value:expr),* $(,)?}) => {
@@ -352,7 +352,7 @@ impl AllotmentDetailsQuery {
     }
     pub fn to_call(&self) -> Result<CallQuery> {
         super::template::native_named("allotment_details", &self.code, "", |_| {
-            Ok(j(date_text(Some(self.date))))
+            Ok(j(self.date.to_string()))
         })
     }
 }

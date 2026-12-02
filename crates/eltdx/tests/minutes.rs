@@ -36,6 +36,63 @@ fn catalog(request: &RequestFrame) -> Vec<u8> {
     }
 }
 
+#[test]
+fn minute_wire_values_survive_domain_projection_without_payload_retention(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start(|request| match request.msg_type {
+        0x044d => catalog(request),
+        0x0537 => vec![1, 0, 0, 0, 10, 12, 3],
+        0x0fb4 => {
+            let mut body = vec![1, 0];
+            body.extend_from_slice(&10.0_f32.to_le_bytes());
+            body.extend_from_slice(&[10, 12, 3]);
+            body
+        }
+        0x0feb => {
+            let mut body = vec![1, 0];
+            body.extend_from_slice(&10.0_f32.to_le_bytes());
+            body.extend_from_slice(&11.0_f32.to_le_bytes());
+            body.extend_from_slice(&[10, 12, 3]);
+            body
+        }
+        _ => panic!("unexpected command 0x{:04x}", request.msg_type),
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let options = OperationOptions::default();
+    let date = TradingDate::new(2026, 11, 26)?;
+    let today = client.minutes().today(&id("sh600000"), &options)?;
+    let recent = client.minutes().recent(
+        &id("sh600000"),
+        &MinuteQuery::new().with_date(MarketDateChoice::Date(date))?,
+        &options,
+    )?;
+    for series in [&today, &recent] {
+        let point = &series.points()[0];
+        assert_eq!(point.price_field(), Some(10));
+        assert_eq!(point.avg_field(), Some(12));
+        assert_eq!(point.price_raw(), Some(10));
+        assert_eq!(point.avg_raw(), Some(12));
+        assert_eq!(point.price_delta_raw(), None);
+        assert_eq!(point.aux_delta_raw(), None);
+        assert!(series.meta().raw().is_none());
+    }
+    let history = client.minutes().history(&id("sh600000"), date, &options)?;
+    let point = &history.points()[0];
+    assert_eq!(point.price_field(), None);
+    assert_eq!(point.avg_field(), None);
+    assert_eq!(point.price_raw(), Some(10));
+    assert_eq!(point.avg_raw(), None);
+    assert_eq!(point.price_delta_raw(), Some(10));
+    assert_eq!(point.aux_delta_raw(), Some(12));
+    assert!(history.meta().raw().is_none());
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
 fn empty_history() -> Vec<u8> {
     let mut payload = vec![0, 0];
     payload.extend_from_slice(&10.0_f32.to_le_bytes());

@@ -116,6 +116,14 @@ fn shortline_query_and_empty_ladder_are_lazy_and_entry_guards_remain_effective()
     let empty = LadderQuery::new()
         .with_selection(SecuritySelection::Explicit(vec![]))
         .unwrap();
+    assert_eq!(
+        client
+            .helpers()
+            .limit_ladder(&empty, &OperationOptions::default())
+            .unwrap()
+            .trade_date(),
+        None
+    );
     assert!(client
         .helpers()
         .limit_ladder(&empty, &OperationOptions::default())
@@ -394,6 +402,10 @@ fn classified_non_limit_stock_returns_empty_ladder_without_unknown_rule_diagnost
         .helpers()
         .limit_ladder(&query, &OperationOptions::default())
         .unwrap();
+    assert_eq!(
+        table.trade_date(),
+        Some(TradingDate::new(2026, 11, 16).unwrap())
+    );
     assert!(table.rows().is_empty());
     assert!(!table
         .meta()
@@ -491,6 +503,10 @@ fn ladder_uses_only_current_available_directory_names_for_limit_rules() {
                 &OperationOptions::default().with_raw(RawPolicy::RetainPayload),
             )
             .unwrap();
+        assert_eq!(
+            table.trade_date(),
+            Some(TradingDate::new(2026, 11, 16).unwrap())
+        );
         assert_eq!(
             table.rows().len(),
             expected_rows,

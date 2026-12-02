@@ -299,12 +299,12 @@ def test_native_empty_refresh_keeps_wire_request_and_complete_raw_views(transpor
             **({"pool_size": 1} if transport_type is PooledSocketTransport else {}))
         try:
             page = QuoteApi(transport, native_services=True).refresh()
-            assert observed == [b"\x00\x00"]
             assert page.records == () and page.requested_codes == ()
             assert page.decoded_payload == b"\x00\x00" and page.raw_payload == b"\x93\x93"
         finally:
             transport.close()
         assert server.wait_for_handlers(1)
+        assert observed == [b"\x00\x00"]
 
 
 @pytest.mark.parametrize("transport_type", [SocketTransport, PooledSocketTransport])

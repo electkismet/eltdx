@@ -113,6 +113,12 @@ pub struct MinutePoint {
     price: Price,
     volume: Quantity,
     average: Option<Price>,
+    price_field: Option<i64>,
+    avg_field: Option<i64>,
+    price_raw: Option<i64>,
+    avg_raw: Option<i64>,
+    price_delta_raw: Option<i64>,
+    aux_delta_raw: Option<i64>,
 }
 
 impl MinutePoint {
@@ -129,7 +135,30 @@ impl MinutePoint {
             price,
             volume,
             average,
+            price_field: None,
+            avg_field: None,
+            price_raw: None,
+            avg_raw: None,
+            price_delta_raw: None,
+            aux_delta_raw: None,
         }
+    }
+    pub(crate) const fn with_wire_values(
+        mut self,
+        price_field: Option<i64>,
+        avg_field: Option<i64>,
+        price_raw: Option<i64>,
+        avg_raw: Option<i64>,
+        price_delta_raw: Option<i64>,
+        aux_delta_raw: Option<i64>,
+    ) -> Self {
+        self.price_field = price_field;
+        self.avg_field = avg_field;
+        self.price_raw = price_raw;
+        self.avg_raw = avg_raw;
+        self.price_delta_raw = price_delta_raw;
+        self.aux_delta_raw = aux_delta_raw;
+        self
     }
     pub const fn index(&self) -> u32 {
         self.index
@@ -145,6 +174,30 @@ impl MinutePoint {
     }
     pub const fn average(&self) -> Option<Price> {
         self.average
+    }
+    /// Original encoded price field, before accumulation. Absent in history replies.
+    pub const fn price_field(&self) -> Option<i64> {
+        self.price_field
+    }
+    /// Original encoded average-price field. Absent in history replies.
+    pub const fn avg_field(&self) -> Option<i64> {
+        self.avg_field
+    }
+    /// Accumulated integer price, before applying the security's price scale.
+    pub const fn price_raw(&self) -> Option<i64> {
+        self.price_raw
+    }
+    /// Accumulated integer average price. Absent in history replies.
+    pub const fn avg_raw(&self) -> Option<i64> {
+        self.avg_raw
+    }
+    /// Historical price increment. Absent in today and recent replies.
+    pub const fn price_delta_raw(&self) -> Option<i64> {
+        self.price_delta_raw
+    }
+    /// Historical auxiliary increment, whose business meaning is unconfirmed.
+    pub const fn aux_delta_raw(&self) -> Option<i64> {
+        self.aux_delta_raw
     }
 }
 

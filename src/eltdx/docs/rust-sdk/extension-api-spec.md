@@ -54,7 +54,7 @@ pub enum PageCompletion { EndOfData, RequestedCount, MoreAvailable, Unknown, Inc
 
 `Unknown` 表示当前单次响应已完整解码，但协议证据不足以确认还有数据或已经到末尾。EX 普通单页短响应（包括合法空页）没有已核实终止标记时使用此值，不能凭长度改成 `EndOfData` 或 `MoreAvailable`；它也不是损坏或遗漏已声明记录的 `Incomplete`。`next_offset` 若存在，仅为按实际 wire 行数计算的后续查询位置，不证明该位置存在数据。明确达到请求条数时可使用 `RequestedCount`，只有经该命令证据支持的终止/剩余标记才使用另外两种状态。完整收集入口仍必须取得终止证据，不能将 `Unknown` 当完成。
 
-自动分页默认上限（新Rust设计）固定为：F10 index/tracking分别100页×100条=10000记录，board分红最多50次请求、5000条记录（初始页大小100，完整快照请求可增至已知总数）；MAC报价/板块成员2000页×80条=160000记录、bar200页×700条=140000记录、transactions100页×1000条=100000记录；MAC-EX HK all为50页/90000条；EX原11入口为单页或单次range，另需collect时显式 `PageOptions{page_size,max_pages,max_records}`，不得默认为无限。商品fallback扫描默认2000页、每页600、最多1200000目录项，仍受总期限和32次额外尝试约束。调用目标count小于max_records时以目标为准，PageOptions更小值优先。单页方法只收一页不会把保护页数当EOF。Python的board分红同样以5000条已知总数为保护值，快照重取计入max_pages请求预算。其他Python集合保持原循环和上限。
+自动分页默认上限（新Rust设计）固定为：F10 index/tracking分别最多100次请求、10000条记录，board分红最多50次请求、5000条记录（tracking和board初始页大小100，完整快照请求可增至已知总数）；MAC报价/板块成员2000页×80条=160000记录、bar200页×700条=140000记录、transactions100页×1000条=100000记录；MAC-EX HK all为50页/90000条；EX原11入口为单页或单次range，另需collect时显式 `PageOptions{page_size,max_pages,max_records}`，不得默认为无限。商品fallback扫描默认2000页、每页600、最多1200000目录项，仍受总期限和32次额外尝试约束。调用目标count小于max_records时以目标为准，PageOptions更小值优先。单页方法只收一页不会把保护页数当EOF。Python的board分红以5000条、tracking以10000条已知总数为保护值，快照重取计入max_pages请求预算。其他Python集合保持原循环和上限。
 
 `RawPolicy::Omit` 不返回整帧/整 JSON，也不构造逐行 hex；`RetainPayload` 保存响应与行范围，`RetainWire` 额外保存相应wire帧，受同一字节预算约束。未知 MAC 槽位、F10 原列名/位置/值、EX 双义位模式、本地 reserved 位均是业务必需信息，不因 Omit 丢失。价格、量、额不一律套用 A 股 `/100`；每个字段附域内已核实单位，未知标记 `Unknown`。本地 float32 和 wire float32 保留 bits；对外 f64 视图只是无损扩宽有限 f32，非有限数不能默认变零。日期用 `TradingDate`，盘中时间用 `TimeOfDay`，组合时间用 `EventTime`，不擅自加入 UTC 时区；交易日历与夜盘归属未获证据时保留源日期。
 
@@ -167,11 +167,13 @@ Wire notation: code/us/hk/bond = normalized query code; bond_market = explicit/i
 | [mg_capital](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L611)<br>`mg_capital(&MgCapitalQuery) -> Response` | `code:US; section:Section='001'; page:P=1` | `skef10_mg_gbjg: ['002', us, page] / skef10_mg_gbjg: ['001', us, 1]` |
 | [mg_shareholders](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L622)<br>`mg_shareholders(&MgShareholdersQuery) -> Response` | `code:US; section:Section='006'; page:P=1; page_size:N=10` | `skef10_mg_gbgd: [section, us, page, page_size] / skef10_mg_gbgd: ['006', us, 1, 10]` |
 | [mg_directors](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L640)<br>`mg_directors(&MgDirectorsQuery) -> Response` | `code:US; section:Section='ds'` | `skef10_mg_dsgg: [us, section]` |
-| [mg_market](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L649)<br>`mg_market(&MgMarketQuery) -> Response` | `code:US; section:Section='001'; page:P=1; page_size:N=20` | `skef10_mg_schq: ['003', us, 0, 0] / skef10_mg_schq: ['001', us, page, page_size]` |
+| [mg_market](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L649)<br>`mg_market(&MgMarketQuery) -> Response` | `code:US; section:Section='001'; page:P=1; page_size:N=20` | `skef10_mg_schq: ['003', us, 0, page_size] / skef10_mg_schq: ['001', us, page, page_size]` |
 | [mg_announcements](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L667)<br>`mg_announcements(&MgAnnouncementsQuery) -> Response` | `code:US` | `skef10_mg_gsbd: ['gsgg', us]` |
 | [mg_rating](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L672)<br>`mg_rating(&MgRatingQuery) -> Response` | `code:US; section:Section='001'` | `skef10_mg_gspj: [section, us]` |
 | [mg_topic](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L677)<br>`mg_topic(&MgTopicQuery) -> Response` | `code:US` | `skef10_mg_rdtc: ['001', us, '', '4', '1']` |
 | [mg_deep_analysis](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L682)<br>`mg_deep_analysis(&MgDeepAnalysisQuery) -> Response` | `code:US; section:Section='001'` | `skef10_mg_sdfx: [section, us]` |
+
+美股 `mg_market` 的 `003` 栏目查询资金流向。`page_size` 在此栏目表示天数，默认 20，可用 `with_page_size(NonZeroU32::new(5).unwrap())?` 查询 5 天。官方页面提供 3、5、10、20、60 天，`page` 在此栏目不参与请求。
 
 #### Hong Kong (20)
 
@@ -193,27 +195,29 @@ Wire notation: code/us/hk/bond = normalized query code; bond_market = explicit/i
 | [hk_capital_flow](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L771)<br>`hk_capital_flow(&HkCapitalFlowQuery) -> Response` | `code:HK; section:Section='001'` | `skef10_hk_schq_zjlx: [section, hk, '0']` |
 | [hk_news](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L779)<br>`hk_news(&HkNewsQuery) -> Response` | `code:HK; section:Section='3'` | `skef10_hk_gszx: [section, hk]` |
 | [hk_topic](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L784)<br>`hk_topic(&HkTopicQuery) -> Response` | `code:HK` | `skef10_hk_rdtc: ['001', hk, '', '0', '0']` |
-| [hk_pepb_band](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L789)<br>`hk_pepb_band(&HkPepbBandQuery) -> Response` | `code:HK; sjfw:S=empty; tab_value:S=empty; hqzq:S=empty` | `skef10_hk_sdfx_pepb_band: ['001', hk, sjfw, tab_value, hqzq]` |
+| [hk_pepb_band](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L789)<br>`hk_pepb_band(&HkPepbBandQuery) -> Response` | `code:HK; sjfw:S='1Y'; tab_value:S='PE'; hqzq:S='d'` | `skef10_hk_sdfx_pepb_band: ['001', hk, sjfw, tab_value, hqzq]` |
 | [hk_valuation](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L803)<br>`hk_valuation(&HkValuationQuery) -> Response` | `code:HK; item_id:S=empty` | `skef10_hk_sdfx_gzfx: [hk, item_id]` |
 | [hk_price_chart](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L808)<br>`hk_price_chart(&HkPriceChartQuery) -> Response` | `code:HK` | `skef10_hk_sdfx_hqzft: [hk]` |
 | [hk_analyst_forecast](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L813)<br>`hk_analyst_forecast(&HkAnalystForecastQuery) -> Response` | `code:HK; start:D?=None -> 本地今天减365天; end:D?=None -> 本地今天；客户端调用时补齐，显式日期保留` | `skef10_hk_sdfx_fxysyfx: [hk, start.strip().replace('-', ''), end.strip().replace('-', '')]` |
+
+`HkPepbBandQuery::new(HongKongCode::new("00700")?)` 默认查询最近一年的 PE 估值带日线。用 `with_sjfw("3Y")?` 改时间范围，可选 `1Y / 3Y / 5Y / 10Y`。用 `with_tab_value("PB")?` 改估值指标，可选 `PE / PB / PS / PCF`。用 `with_hqzq("w")?` 改采样周期，可选 `d / w / m`，分别表示日、周、月。显式传入的字符串按原值发送。服务端可能返回空表或业务错误，读取数据前检查 `error_code()` 和表格行数。
 
 #### Third board (13)
 
 | Python entry / Rust method(Q) -> R | Query fields / defaults | Wire / composition |
 | --- | --- | --- |
 | [sb_name](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L840)<br>`sb_name(&SbNameQuery) -> Response` | `code:SB` | `skef10_sb_idreq: ['name', code]` |
-| [sb_profile](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L845)<br>`sb_profile(&SbProfileQuery) -> Response` | `code:SB; section:Section='001'` | `skef10_sb_gsgk: [code, section]` |
-| [sb_tips](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L850)<br>`sb_tips(&SbTipsQuery) -> Response` | `code:SB; section:Section='001'` | `skef10_sb_zxts: [code, section]` |
+| [sb_profile](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L845)<br>`sb_profile(&SbProfileQuery) -> Response` | `code:SB; section:Section='gsjbqk'` | `skef10_sb_gsgk: [code, section]` |
+| [sb_tips](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L850)<br>`sb_tips(&SbTipsQuery) -> Response` | `code:SB; section:Section='gsds'` | `skef10_sb_zxts: [code, section]` |
 | [sb_events](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L855)<br>`sb_events(&SbEventsQuery) -> Response` | `code:SB; section:Section='ydjy'` | `skef10_sb_jyds: [code, section]` |
 | [sb_capital](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L860)<br>`sb_capital(&SbCapitalQuery) -> Response` | `code:SB; section:Section='gbjg'` | `skef10_sb_gbjg: [code, section]` |
 | [sb_shareholders](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L865)<br>`sb_shareholders(&SbShareholdersQuery) -> Response` | `code:SB; section:Section='sdgd'` | `skef10_sb_gdyj: [code, section]` |
-| [sb_compliance](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L870)<br>`sb_compliance(&SbComplianceQuery) -> Response` | `code:SB; section:Section='001'` | `skef10_sb_hgyy: [code, section]` |
-| [sb_dividend](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L875)<br>`sb_dividend(&SbDividendQuery) -> Response` | `code:SB; section:Section='fh'` | `skef10_sb_fhrz: [code, section]` |
+| [sb_compliance](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L870)<br>`sb_compliance(&SbComplianceQuery) -> Response` | `code:SB; section:Section='wgycf'` | `skef10_sb_hgyy: [code, section]` |
+| [sb_dividend](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L875)<br>`sb_dividend(&SbDividendQuery) -> Response` | `code:SB; section:Section='fhpx'（分红派息，可选 zf、zqrz、jjrz）` | `skef10_sb_fhrz: [code, section]` |
 | [sb_finance](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L880)<br>`sb_finance(&SbFinanceQuery) -> Response` | `code:SB; section:Section='zcfzb'` | `skef10_sb_cwfx: [code, section]` |
-| [sb_business](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L888)<br>`sb_business(&SbBusinessQuery) -> Response` | `code:SB; section:Section='001'` | `skef10_sb_jyfx: [code, section]` |
-| [sb_major_events](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L893)<br>`sb_major_events(&SbMajorEventsQuery) -> Response` | `code:SB; section:Section='001'` | `skef10_sb_zdsx: [code, section]` |
-| [sb_news](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L898)<br>`sb_news(&SbNewsQuery) -> Response` | `code:SB; section:Section='001'` | `skef10_sb_gszx: [code, section]` |
+| [sb_business](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L888)<br>`sb_business(&SbBusinessQuery) -> Response` | `code:SB; section:Section='zyyw'` | `skef10_sb_jyfx: [code, section]` |
+| [sb_major_events](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L893)<br>`sb_major_events(&SbMajorEventsQuery) -> Response` | `code:SB; section:Section='gljy'` | `skef10_sb_zdsx: [code, section]` |
+| [sb_news](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L898)<br>`sb_news(&SbNewsQuery) -> Response` | `code:SB; section:Section='gsxw'` | `skef10_sb_gszx: [code, section]` |
 | [sb_industry_compare](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L903)<br>`sb_industry_compare(&SbIndustryCompareQuery) -> Response` | `code:SB; section:Section='hyxx'` | `skef10_sb_hybj: [code, section]` |
 
 #### Bonds / repos (31)
@@ -221,7 +225,7 @@ Wire notation: code/us/hk/bond = normalized query code; bond_market = explicit/i
 | Python entry / Rust method(Q) -> R | Query fields / defaults | Wire / composition |
 | --- | --- | --- |
 | [bond_profile](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L918)<br>`bond_profile(&BondProfileQuery) -> Response` | `code:B` | `skef10_bond_kzz_zqgk: ['sdcyrbgq', code, '']` |
-| [bond_finance](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L923)<br>`bond_finance(&BondFinanceQuery) -> Response` | `code:B; section:Section='zcfzb'` | `skef10_bond_kzz_cwfx: [section, code]` |
+| [bond_finance](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L923)<br>`bond_finance(&BondFinanceQuery) -> Response` | `code:B; section:Section='zcfz'` | `skef10_bond_kzz_cwfx: [section, code]` `zcfz` 资产负债表、`lrb` 利润表、`xjll` 现金流量表。 |
 | [bond_rating](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L928)<br>`bond_rating(&BondRatingQuery) -> Response` | `code:B; section:Section='pjzst'` | `skef10_bond_kzz_zqpj: [section, code]` |
 | [bond_conversion](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L936)<br>`bond_conversion(&BondConversionQuery) -> Response` | `code:B; section:Section='zgjg'` | `skef10_bond_kzz_zg: [section, code]` |
 | [bond_rate](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L944)<br>`bond_rate(&BondRateQuery) -> Response` | `code:B; section:Section='zqll'` | `skef10_bond_kzz_zqll: [section, code]` |
@@ -230,20 +234,20 @@ Wire notation: code/us/hk/bond = normalized query code; bond_market = explicit/i
 | [gz_interest](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L979)<br>`gz_interest(&GzInterestQuery) -> Response` | `code:B; section:Section='fxqk'` | `skef10_bond_gz_fxqk: [section, bond, bond_market]` |
 | [gz_market_data](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L989)<br>`gz_market_data(&GzMarketDataQuery) -> Response` | `code:B; section:Section='dzjy'` | `skef10_bond_gz_zjsj: [section, bond, bond_market]` |
 | [gz_rating](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L999)<br>`gz_rating(&GzRatingQuery) -> Response` | `code:B; section:Section='dfzf'` | `skef10_bond_gz_zjpj: [section, bond, bond_market]` |
-| [gz_finance](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1009)<br>`gz_finance(&GzFinanceQuery) -> Response` | `code:B` | `skef10_bond_gz_cwfx: ['t', bond, bond_market]` |
+| [gz_finance](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1009)<br>`gz_finance(&GzFinanceQuery) -> Response` | `code:B; section:Section="zcfz"` | `skef10_bond_gz_cwfx: [section, bond, bond_market]` `zcfz` 资产负债表、`lrb` 利润表、`xjll` 现金流量表。当前样本仍为空表。 |
 | [qyz_profile](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1014)<br>`qyz_profile(&QyzProfileQuery) -> Response` | `code:B; section:Section='zqzl'` | `skef10_bond_qyz_zqgk: [section, bond, bond_market]` |
 | [qyz_interest](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1024)<br>`qyz_interest(&QyzInterestQuery) -> Response` | `code:B; section:Section='fxqk'` | `skef10_bond_qyz_xjlfx: [section, bond, bond_market]` |
 | [qyz_guarantee](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1034)<br>`qyz_guarantee(&QyzGuaranteeQuery) -> Response` | `code:B` | `skef10_bond_qyz_zqdb: ['dbsm', bond, bond_market]` |
 | [qyz_rating](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1041)<br>`qyz_rating(&QyzRatingQuery) -> Response` | `code:B; section:Section='zjpjzst'` | `skef10_bond_qyz_zjpj: [section, bond, bond_market]` |
 | [qyz_rate](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1052)<br>`qyz_rate(&QyzRateQuery) -> Response` | `code:B` | `skef10_bond_qyz_zjlv: ['zqlv', bond, bond_market]` |
-| [qyz_review](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1059)<br>`qyz_review(&QyzReviewQuery) -> Response` | `code:B` | `skef10_bond_qyz_gsps: [bond, bond_market]` |
+| [qyz_review](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1059)<br>`qyz_review(&QyzReviewQuery) -> Response` | `code:B, section:Section="bdsm"` | `skef10_bond_qyz_gsps: [section, bond]`。`bdsm` 财务指标变动说明，`fzhg` 发展回顾，`wlzw` 未来展望。Python 用 `qyz_review(code, section="fzhg")`，Rust 用 `QyzReviewQuery::new(code).with_section(SectionCode::new("qyz_review", "fzhg")?)?`。T001 为截至日期，T002 为正文 |
 | [gzhg_info](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1066)<br>`gzhg_info(&GzhgInfoQuery) -> Response` | `code:B` | `skef10_bond_gzhg_zqxx: ['zqgk', code]` |
 | [gzhg_quotes](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1071)<br>`gzhg_quotes(&GzhgQuotesQuery) -> Response` | `code:B; section:Section='bpzs'` | `skef10_bond_gzhg_zqxx: [section, code]` |
-| [zczq_profile](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1080)<br>`zczq_profile(&ZczqProfileQuery) -> Response` | `code:B` | `skef10_bond_zczqh_zqgk: [bond, bond_market]` |
-| [zczq_finance](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1087)<br>`zczq_finance(&ZczqFinanceQuery) -> Response` | `code:B` | `skef10_bond_zczqh_cwfx: ['t', bond, bond_market]` |
+| [zczq_profile](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1080)<br>`zczq_profile(&ZczqProfileQuery) -> Response` | `code:B` | `skef10_bond_zczqh_zqgk: ["zqgk", bond, bond_market]` |
+| [zczq_finance](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1087)<br>`zczq_finance(&ZczqFinanceQuery) -> Response` | `code:B; section:Section="zcfz"` | `skef10_bond_zczqh_cwfx: [section, bond, bond_market]` `zcfz` 资产负债表、`lrb` 利润表、`xjll` 现金流量表。 |
 | [zczq_rating](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1094)<br>`zczq_rating(&ZczqRatingQuery) -> Response` | `code:B; section:Section='pjzst'` | `skef10_bond_zczqh_zqpj: [section, bond, bond_market]` |
-| [kjhz_profile](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1104)<br>`kjhz_profile(&KjhzProfileQuery) -> Response` | `code:B` | `skef10_bond_kjhz_zqgk: [bond, bond_market]` |
-| [kjhz_finance](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1111)<br>`kjhz_finance(&KjhzFinanceQuery) -> Response` | `code:B` | `skef10_bond_kjhz_cwfx: ['t', bond]` |
+| [kjhz_profile](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1104)<br>`kjhz_profile(&KjhzProfileQuery) -> Response` | `code:B` | `skef10_bond_kjhz_zqgk: ["zqzl", bond]。例如债券代码 `132026`，返回债券资料` |
+| [kjhz_finance](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1111)<br>`kjhz_finance(&KjhzFinanceQuery) -> Response` | `code:B; section:Section="zcfz"` | `skef10_bond_kjhz_cwfx: [section, bond]` `zcfz` 资产负债表、`lrb` 利润表、`xjll` 现金流量表。 |
 | [kjhz_interest](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1116)<br>`kjhz_interest(&KjhzInterestQuery) -> Response` | `code:B; section:Section='fxqk'` | `skef10_bond_kjhz_fxqk: [section, bond]` |
 | [kjhz_guarantee](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1124)<br>`kjhz_guarantee(&KjhzGuaranteeQuery) -> Response` | `code:B` | `skef10_bond_kjhz_zqdb: ['dbsm', bond]` |
 | [kjhz_rating](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1129)<br>`kjhz_rating(&KjhzRatingQuery) -> Response` | `code:B; section:Section='pjzst'` | `skef10_bond_kjhz_zqpj: [section, bond]` |
@@ -257,7 +261,7 @@ Wire notation: code/us/hk/bond = normalized query code; bond_market = explicit/i
 | Python entry / Rust method(Q) -> R | Query fields / defaults | Wire / composition |
 | --- | --- | --- |
 | [hy_summary](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1179)<br>`hy_summary(&HySummaryQuery) -> Response` | `hy:HY; section:Section='hqtj'` | `section registry` |
-| [hy_stage_rise](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1194)<br>`hy_stage_rise(&HyStageRiseQuery) -> Response` | `hy:HY; flag:S='e'` | `skef10_hy_jdzf: [hy, flag]` |
+| [hy_stage_rise](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1194)<br>`hy_stage_rise(&HyStageRiseQuery) -> Response` | `hy:HY; flag:S='1m'（近一月，可选 3m、1y、3y）` | `skef10_hy_jdzf: [hy, flag]` |
 | [hy_profile](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1199)<br>`hy_profile(&HyProfileQuery) -> Response` | `hy:HY` | `skef10_hy_hyzl_hyjs: [hy]` |
 | [hy_commentary](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1204)<br>`hy_commentary(&HyCommentaryQuery) -> Response` | `hy:HY; section:Section='001'` | `skef10_hy_hyzl_hyplk: [section, hy]` |
 | [hy_news](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1209)<br>`hy_news(&HyNewsQuery) -> Response` | `hy:HY; section:Section='hydt'` | `skef10_hy_zxdt: [section, hy]` |
@@ -270,6 +274,8 @@ Wire notation: code/us/hk/bond = normalized query code; bond_market = explicit/i
 | [hy_rating_summary](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1269)<br>`hy_rating_summary(&HyRatingSummaryQuery) -> Response` | `hy:HY; section:Section='001'` | `skef10_hy_hyyj_hypjhz: [section, hy, '']` |
 | [hy_index](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1274)<br>`hy_index(&HyIndexQuery) -> Response` | `hy:HY` | `skef10_hy_idsy: ['002', hy]` |
 
+`hy_fund_holdings` 对应行业经济指标，返回指标名称、单位、期间与数值。方法名沿用历史名称。`hy_major_holders` 对应行业名家观点，返回标题、日期和正文。实际栏目与字段以服务端响应为准。
+
 #### Futures / indices (8)
 
 | Python entry / Rust method(Q) -> R | Query fields / defaults | Wire / composition |
@@ -277,7 +283,7 @@ Wire notation: code/us/hk/bond = normalized query code; bond_market = explicit/i
 | [qh_position_report](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1287)<br>`qh_position_report(&QhPositionReportQuery) -> Response` | `code:QH; section:Section='cjcc'; date:D?=None -> wire empty; end_date:D?=None -> wire empty; index:bool=false` | `prefix + suffix: ['1', code, d1, d2, ''] / prefix + suffix: ['1', code, d1] / prefix + suffix: ['1', code, d1, '']` |
 | [qh_basis_spread](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1315)<br>`qh_basis_spread(&QhBasisSpreadQuery) -> Response` | `code:QH; section:Section='001'; period:S='1Y'` | `qhf9_sp_jcjcfx: [section, code, period, '', '']` |
 | [qh_warehouse_receipt](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1325)<br>`qh_warehouse_receipt(&QhWarehouseReceiptQuery) -> Response` | `code:QH; date:D?=None -> wire empty` | `qhf9_sp_ckrb_ckrb: ['1', code, date.strip().replace('-', '')]` |
-| [qh_inventory](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1333)<br>`qh_inventory(&QhInventoryQuery) -> Response` | `code:QH` | `qhf9_sp_kcbg_kcbg: ['1', code]` |
+| [qh_inventory](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1333)<br>`qh_inventory(&QhInventoryQuery) -> Response` | `code:QH`，可通过 `with_date_range(start, end)?` 指定起止日期 | 默认 `qhf9_sp_kcbg_kcbg: ['1', code]`，指定日期后为 `['1', code, start, end]` |
 | [qh_variety_info](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1342)<br>`qh_variety_info(&QhVarietyInfoQuery) -> Response` | `code:QH; section:Section='pzjj'` | `section registry` |
 | [qh_index_info](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1357)<br>`qh_index_info(&QhIndexInfoQuery) -> Response` | `code:QH; section:Section='zsgk'` | `qhf9_gz_zszl_' + section: ['1' if section == 'zsgk' else '2', code]` |
 | [qh_index_valuation](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L1366)<br>`qh_index_valuation(&QhIndexValuationQuery) -> Response` | `code:QH='000300'; section:Section='dtpe'; start:D?=None -> wire empty; end:D?=None -> wire empty` | `qhf9_gz_zsgz_' + section: ['1', code, start.strip().replace('-', ''), end.strip().replace('-', '')]` |
@@ -324,7 +330,7 @@ Wire notation: code/us/hk/bond = normalized query code; bond_market = explicit/i
 | [stock_valuation_percentile](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L2040)<br>`stock_valuation_percentile(&StockValuationPercentileQuery) -> Response` | `code:A; kind:S='0'; page:P=-1; page_size:N=5` | `valuation(code, 200192, page=page, page_size=page_size, extra={'Type': kind})` |
 | [stock_pepb_percentile](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L2058)<br>`stock_pepb_percentile(&StockPepbPercentileQuery) -> Response` | `code:A; indicator:S='0'; window:S='1Y'; period:S='0'; page:P=1; page_size:N=300` | `valuation(code, 200124, page=page, page_size=page_size, extra={'sjfw': window, 'zb': indicator, 'hqzq': period})` |
 | [stock_history_trend](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L2085)<br>`stock_history_trend(&StockHistoryTrendQuery) -> Response` | `code:A` | `valuation(code, 200135)` |
-| [stock_finance_weights](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L2093)<br>`stock_finance_weights(&StockFinanceWeightsQuery) -> Response` | `code:A; section:Section='zcfzb'` | `tdxf10_gg_zxtscwbq: [code, section]` |
+| [stock_finance_weights](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L2093)<br>`stock_finance_weights(&StockFinanceWeightsQuery) -> Response` | `code:A; section:Section='bmg'（白马股），可选 jyg/jcg/qzg/pjg/lcg/ydm` | `tdxf10_gg_zxtscwbq: [code, section]` |
 | [valuation](https://github.com/electkismet/eltdx/blob/af471f1adf38757f6aa0188968db8110eb23f6ad/src/eltdx/f10/client.py#L2102)<br>`valuation(&ValuationQuery) -> Response` | `code:A; req_id:RequestId='200191'; page:P=0; page_size:N=20; extra:Extra?=None` | `HQServ.hq_nlp_gpsj (2.3)` |
 
 ### 2.3 section registry、关键请求与组合语义
@@ -427,7 +433,7 @@ Wire notation: code/us/hk/bond = normalized query code; bond_market = explicit/i
 | `limit_down` | `(jyds, (code6, 'dtfx', ''))` |
 | `limit_up` | `(jyds, (code6, 'ztfx', ''))` |
 | `bonds` | `(jyds, (code6, 'zrq', ''))` |
-| `main_force` | `(jyds, (code6, 'zlpskcj', ''))` |
+| `main_force` | `(jyds, (code6, 'zlpskcj', ''))`，限售股或战略配售可出借数据，字段包括交易日期、可出借股份和出借余量 |
 | `reports` | `(jyds, (code6, 'yxsbxx', ''))` |
 | `kcb` | `(jyds, (code6, 'checkkcb', ''))` |
 
@@ -540,7 +546,7 @@ Rust本地日期使用 `LocalDateClock::today() -> Result<TradingDate>`；默认
 
 四类市场行继续提供原始日期getter，另有`parsed_join_date/parsed_inception_date/parsed_announce_date/parsed_record_date/parsed_ex_date/parsed_report_period/parsed_apply_date`，接受8位ASCII日期或`YYYY-MM-DD`/`YYYY/MM/DD`且检查Gregorian日期；空值为None，非法非空值为None并诊断。数字getter只给有限f64视图，不替换raw里的原始数值和lexeme。`field_info(原始字段名)`返回`MarketFieldInfo`，分别以`MarketFieldEvidence::{SourceMapping,Inferred,Unknown}`和`MarketFieldUnit::{Yuan,PercentagePoints,NetAssetValuePerUnit,Unknown}`表达证据和单位；SourceMapping仅指本仓库既定映射，不宣称本次已联网核验。board三个推断日期、IPO的N004/N007明确为Inferred；IPO N005、tracking N004/N007及未知列均为Unknown。
 
-板块分红在`all_pages=true`且首批唯一记录数小于已知total时，按total重新请求第一页，清空首批行后收集同一快照。total先受max_records校验。服务器截短快照时，以实际返回宽度继续分页，所有请求共用max_pages预算。已知total尚未收齐时，短页或无新增记录返回Rust `MissingData`，预算耗尽返回`LimitExceeded`，Python返回包含已收集数和目标总数的`RuntimeError`。`all_pages=false`只取请求页。缺少total时沿用有界分页，结果无法按总数验证完整性。
+板块分红和指数跟踪产品在`all_pages=true`且首批唯一记录数小于已知total时，按total重新请求第一页，清空首批行后收集同一快照。total先受max_records校验。服务器截短快照时，以实际返回宽度继续分页，所有请求共用max_pages预算。已知total尚未收齐时，短页或无新增记录返回Rust `MissingData`，预算耗尽返回`LimitExceeded`，Python返回包含已收集数和目标总数的`RuntimeError`。`all_pages=false`只取请求页。缺少total时沿用有界分页，结果无法按总数验证完整性。跟踪产品按代码和市场去重，净值变化不构成另一只基金。
 
 集合的`count()`为实际保留行数；IndexMemberTable的codes/full_codes保留行顺序和重复，IndexTrackingTable的etfs仅前缀粗筛；BoardMemberTable的stocks为首次出现的行引用，codes为首次出现的代码，full_codes为首次出现的已解析完整代码，记录行本身仍按完整分红身份去重。`full_code()`仅在原市场或可解释的代码推断得到身份时产生，原始market单独保留，不假称推断身份是服务端事实。IpoCalendar提供response/ok/error_code，保留附加表及属性；第一表行移动到rows。raise_amount_yi显式按已知元值除1e8，不改变原值。
 
@@ -1087,3 +1093,42 @@ T19交付HTTP transport/错误/预算；T20交付157入口与多表/分页/新�
 3. MAC三阶段可选setup响应、MAC-EX login成功/否定payload、各市场postprocess单位、资金JSON缺键与file meta hash算法需证据；默认MAC总目标与MacEx一次wire差别须在T25/T26固定。
 4. 跨平台flush/sync错误与GBK替换差异需基线fixture运行冻结；ReadOptions=256MiB、缺文件last_key=None、write不创建父目录和append/批内保序/残尾/行业规则已在本文明确。
 5. 新Rust的严格类型、RequireSingle、RawPolicy传递、owner总期限与cache命名空间尚无实现证据；T28 feature消费者与T29 wheel验证需在实现后完成。本次不构建、不跑测试、不联网、不新增源代码或fixture。
+
+
+### 新三板接口的默认子表
+
+`sb_profile` 默认查询公司基本情况，`sb_tips` 默认查询公司大事，
+`sb_business` 默认查询主营业务。Python 和 Rust 使用相同的子表参数。
+
+| 接口 | 默认 section | 其他常用 section |
+| --- | --- | --- |
+| `sb_profile` | `gsjbqk` 公司基本情况 | `gkfxxx` 公开发行信息、`ygqk` 员工情况、`ckggs` 参控股公司 |
+| `sb_tips` | `gsds` 公司大事 | `gsxw` 公司新闻、`gsgg` 公司公告、`gddh` 股东大会 |
+| `sb_compliance` | `wgycf` 违规与处罚 | `wxh` 问询函、`jlcf` 纪律处分 |
+| `sb_business` | `zyyw` 主营业务 | `khgys` 客户与供应商、`jyps` 经营评述 |
+| `sb_major_events` | `gljy` 关联交易 | `sgcszc` 收购出售资产 |
+| `sb_news` | `gsxw` 公司新闻 | `gsgg` 公司公告 |
+
+这些接口曾默认传入 `001`，实测会出现请求成功但结果为空。
+当前默认值按通达信页面的实际请求修正。显式传入的 `section` 仍按调用者提供的值发送。
+公司没有相应新闻、处罚或交易事件时，正确请求也可能返回空表。
+
+Python 调用示例为 `client.sb_profile("430047")`。
+Rust 调用示例如下。
+
+```rust,no_run
+use eltdx::f10::{F10Client, SbProfileQuery, SectionCode, ThirdBoardCode};
+use eltdx::OperationOptions;
+
+# fn main() -> eltdx::Result<()> {
+let client = F10Client::builder().build()?;
+let query = SbProfileQuery::new(ThirdBoardCode::new("430047")?);
+let response = client.sb_profile(&query, &OperationOptions::default())?;
+for table in response.result_sets() {
+    println!("{:?}", table.columns());
+}
+let employees = query.with_section(SectionCode::new("sb_profile", "ygqk")?)?;
+let response = client.sb_profile(&employees, &OperationOptions::default())?;
+# client.close()
+# }
+```

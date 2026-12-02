@@ -662,20 +662,14 @@ fn finance_row(row: &FinanceRecord, raw: bool) -> Value {
         .into_iter()
         .map(|field| row.value(field).and_then(finance_value))
         .collect();
-    let mut info = Vec::new();
-    info.extend(values[0].unwrap_or_default().to_le_bytes());
-    info.extend(row.province().to_le_bytes());
-    info.extend(row.industry().to_le_bytes());
-    info.extend(row.updated_raw().to_le_bytes());
-    info.extend(row.ipo_raw().to_le_bytes());
-    for value in &values[1..] {
-        info.extend(value.unwrap_or_default().to_le_bytes());
-    }
     let mut fields = vec![
         ("exchange".to_owned(), id.market().code().into()),
         ("market_id".to_owned(), scalar(market_id(id.market()))),
         ("code".to_owned(), id.number().into()),
-        ("finance_info_raw".to_owned(), hex(&info).into()),
+        (
+            "finance_info_raw".to_owned(),
+            hex(row.finance_info_raw()).into(),
+        ),
         (FINANCE_KEYS[0].to_owned(), scalar(values[0].map(f64::from))),
         ("province_raw".to_owned(), scalar(row.province())),
         ("industry_raw".to_owned(), scalar(row.industry())),

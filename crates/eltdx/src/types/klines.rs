@@ -360,6 +360,7 @@ pub struct KlineBar {
     volume_word: u32,
     amount_word: u32,
     unknown_suffix: Option<[u8; 4]>,
+    price_deltas_raw: Option<[i64; 4]>,
 }
 
 impl KlineBar {
@@ -395,7 +396,28 @@ impl KlineBar {
             volume_word,
             amount_word,
             unknown_suffix,
+            price_deltas_raw: None,
         }
+    }
+    pub(crate) const fn with_price_deltas(mut self, deltas: Option<[i64; 4]>) -> Self {
+        self.price_deltas_raw = deltas;
+        self
+    }
+    /// Original open, close, high and low increments, before price adjustment.
+    pub const fn price_deltas_raw(&self) -> Option<[i64; 4]> {
+        self.price_deltas_raw
+    }
+    pub fn open_delta_raw(&self) -> Option<i64> {
+        self.price_deltas_raw.map(|values| values[0])
+    }
+    pub fn close_delta_raw(&self) -> Option<i64> {
+        self.price_deltas_raw.map(|values| values[1])
+    }
+    pub fn high_delta_raw(&self) -> Option<i64> {
+        self.price_deltas_raw.map(|values| values[2])
+    }
+    pub fn low_delta_raw(&self) -> Option<i64> {
+        self.price_deltas_raw.map(|values| values[3])
     }
     pub const fn time(&self) -> EventTime {
         self.time

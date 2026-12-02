@@ -40,7 +40,8 @@ pub fn adjust_bar(bar: &KlineBar, factor: &AdjustmentFactor, mode: AdjustMode) -
         bar.volume_word(),
         bar.amount_word(),
         bar.unknown_suffix(),
-    ))
+    )
+    .with_price_deltas(bar.price_deltas_raw()))
 }
 
 #[cfg(test)]
@@ -75,7 +76,8 @@ mod tests {
             0xf1234567,
             0xe1234567,
             Some([1, 2, 3, 4]),
-        );
+        )
+        .with_price_deltas(Some([10, 2, 3, -1]));
         let factor = AdjustmentFactor::new(date, 0.5, -0.3, 2., 0.6);
         let adjusted = adjust_bar(&bar, &factor, AdjustMode::FixedQfq).unwrap();
         assert_eq!(adjusted.open().as_f64(), 10.01 * 0.5 - 0.3);
@@ -86,6 +88,7 @@ mod tests {
         assert_eq!(adjusted.volume_word(), bar.volume_word());
         assert_eq!(adjusted.amount_word(), bar.amount_word());
         assert_eq!(adjusted.unknown_suffix(), bar.unknown_suffix());
+        assert_eq!(adjusted.price_deltas_raw(), Some([10, 2, 3, -1]));
         assert_eq!(adjusted.index_up(), Some(5));
         assert_eq!(adjust_bar(&bar, &factor, AdjustMode::None).unwrap(), bar);
     }

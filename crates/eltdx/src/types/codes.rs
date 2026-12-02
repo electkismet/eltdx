@@ -38,6 +38,9 @@ pub struct Security {
     decimal: u8,
     previous_close: Price,
     volume_ratio_base: f64,
+    previous_close_raw: [u8; 4],
+    unknown0_raw: [u8; 4],
+    unknown3_raw: [u8; 4],
     category: SecurityCategory,
     category_reason: String,
     board: SecurityBoard,
@@ -68,11 +71,39 @@ impl Security {
             decimal,
             previous_close,
             volume_ratio_base,
+            previous_close_raw: [0; 4],
+            unknown0_raw: [0; 4],
+            unknown3_raw: [0; 4],
             category,
             category_reason,
             board,
             board_reason,
         }
+    }
+
+    pub(crate) fn with_wire_fields(
+        mut self,
+        previous_close_raw: [u8; 4],
+        unknown0_raw: [u8; 4],
+        unknown3_raw: [u8; 4],
+    ) -> Self {
+        self.previous_close_raw = previous_close_raw;
+        self.unknown0_raw = unknown0_raw;
+        self.unknown3_raw = unknown3_raw;
+        self
+    }
+
+    /// Original four bytes used to decode the previous closing price.
+    pub const fn previous_close_raw(&self) -> &[u8; 4] {
+        &self.previous_close_raw
+    }
+    /// Original four bytes used to decode the volume ratio base.
+    pub const fn unknown0_raw(&self) -> &[u8; 4] {
+        &self.unknown0_raw
+    }
+    /// Undecoded four-byte field at the end of the security record.
+    pub const fn unknown3_raw(&self) -> &[u8; 4] {
+        &self.unknown3_raw
     }
 
     pub fn id(&self) -> &SecurityId {

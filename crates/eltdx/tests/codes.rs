@@ -14,6 +14,35 @@ use eltdx::{
 use hq_server::{directory, directory_offset, Server};
 
 #[test]
+fn directory_preserves_original_four_byte_fields() -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start(|request| {
+        assert_eq!(request.msg_type, 0x044d);
+        let mut payload = directory(&[("600000", 2)]);
+        payload[26..30].copy_from_slice(&1.25_f32.to_le_bytes());
+        payload[31..35].copy_from_slice(&10.125_f32.to_le_bytes());
+        payload[35..39].copy_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+        payload
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let page = client.codes().list(
+        HqMarket::Shanghai,
+        &CodeQuery::new().with_limit(1)?,
+        &OperationOptions::default(),
+    )?;
+    let row = &page.items()[0];
+    assert_eq!(row.unknown0_raw(), &1.25_f32.to_le_bytes());
+    assert_eq!(row.previous_close_raw(), &10.125_f32.to_le_bytes());
+    assert_eq!(row.unknown3_raw(), &[0xde, 0xad, 0xbe, 0xef]);
+    assert_eq!(row.volume_ratio_base(), 1.25);
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
 fn single_endpoint_pagination_reuses_the_only_allowed_connection(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let observed = Arc::new(Mutex::new(Vec::new()));

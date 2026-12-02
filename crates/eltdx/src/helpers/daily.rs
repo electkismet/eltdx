@@ -453,11 +453,10 @@ fn build_shares(
             meta = meta.clone().with_diagnostic(Diagnostic::new(
                 "tdxstat.cfg",
                 "daily_shares.free_float",
-                EnrichmentStatus::Unavailable,
-                Some(ErrorKind::ResourceFormat),
-                Some(format!("row date {:?} is unaligned", row.stats_date())),
+                EnrichmentStatus::Succeeded,
+                None,
+                Some(format!("retained source row dated {:?}", row.stats_date())),
             ));
-            return None;
         }
         row.free_float_shares().filter(|value| {
             value.unit() == QuantityUnit::Shares
@@ -621,7 +620,21 @@ mod source_cases {
         }
     }
     #[test]
-    fn share_sources_keep_free_float_distinct_and_unaligned_or_missing_rows_do_not_substitute() {
+    fn daily_shares_keeps_older_row_values_from_a_validated_stats_archive() {
+        let row = build_shares(
+            "sh600000".parse().unwrap(),
+            date(16),
+            date(13),
+            date(13),
+            Some(&stat(date(12), Some(1.5))),
+            None,
+            ResultMeta::default(),
+        );
+        assert_eq!(row.free_float().unwrap().value().as_f64(), 15000.0);
+        assert_eq!(row.sources(), &["tdx_stats"]);
+    }
+    #[test]
+    fn share_sources_keep_free_float_distinct_and_missing_rows_do_not_substitute() {
         let id = "sh600000".parse().unwrap();
         let finance = FinanceRecord::new(
             id,
@@ -647,6 +660,7 @@ mod source_cases {
                     )),
                 ),
             ],
+            bytes::Bytes::new(),
             ResultMeta::default(),
         );
         let row = build_shares(
@@ -668,11 +682,7 @@ mod source_cases {
             QuantityUnit::TenThousandShares
         );
         assert_eq!(row.finance_updated(), Some(date(13)));
-        for stat in [
-            None,
-            Some(stat(date(12), Some(1.5))),
-            Some(stat(date(13), None)),
-        ] {
+        for stat in [None, Some(stat(date(13), None))] {
             let row = build_shares(
                 finance.id().clone(),
                 date(16),

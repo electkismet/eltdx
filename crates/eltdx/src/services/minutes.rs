@@ -658,13 +658,23 @@ fn project_minutes(
                 let average = point
                     .avg_raw
                     .map(|raw| scaled_price(raw, price_scale + 2, provenance));
-                points.push(MinutePoint::new(
-                    u32::from(point.index),
-                    time,
-                    minute_point_price(point, price_scale, provenance)?,
-                    unknown_volume(point.volume),
-                    average,
-                ));
+                points.push(
+                    MinutePoint::new(
+                        u32::from(point.index),
+                        time,
+                        minute_point_price(point, price_scale, provenance)?,
+                        unknown_volume(point.volume),
+                        average,
+                    )
+                    .with_wire_values(
+                        point.price_field,
+                        point.avg_field,
+                        point.price_raw,
+                        point.avg_raw,
+                        point.price_delta_raw,
+                        point.aux_delta_raw,
+                    ),
+                );
             }
             let ranges = response
                 .points
@@ -703,13 +713,23 @@ fn project_minutes(
                 let time = event_time(point.time.ok_or_else(|| {
                     Error::new(ErrorKind::Protocol, "history minute has no dated time")
                 })?)?;
-                points.push(MinutePoint::new(
-                    u32::from(point.index),
-                    time,
-                    minute_point_price(point, price_scale, provenance)?,
-                    unknown_volume(point.volume),
-                    None,
-                ));
+                points.push(
+                    MinutePoint::new(
+                        u32::from(point.index),
+                        time,
+                        minute_point_price(point, price_scale, provenance)?,
+                        unknown_volume(point.volume),
+                        None,
+                    )
+                    .with_wire_values(
+                        point.price_field,
+                        point.avg_field,
+                        point.price_raw,
+                        point.avg_raw,
+                        point.price_delta_raw,
+                        point.aux_delta_raw,
+                    ),
+                );
             }
             let ranges = response
                 .points
@@ -736,13 +756,23 @@ fn project_minutes(
                 let average = point
                     .avg_raw
                     .map(|raw| scaled_price(raw, price_scale + 2, provenance));
-                points.push(MinutePoint::new(
-                    u32::from(point.index),
-                    time,
-                    minute_point_price(point, price_scale, provenance)?,
-                    unknown_volume(point.volume),
-                    average,
-                ));
+                points.push(
+                    MinutePoint::new(
+                        u32::from(point.index),
+                        time,
+                        minute_point_price(point, price_scale, provenance)?,
+                        unknown_volume(point.volume),
+                        average,
+                    )
+                    .with_wire_values(
+                        point.price_field,
+                        point.avg_field,
+                        point.price_raw,
+                        point.avg_raw,
+                        point.price_delta_raw,
+                        point.aux_delta_raw,
+                    ),
+                );
             }
             let ranges = response
                 .points

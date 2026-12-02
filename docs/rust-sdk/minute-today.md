@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.4"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.5"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, SecurityId, TdxClient};
@@ -51,7 +51,30 @@ let batch = client.minutes().today_many(&[id], &options)?;
 
 用 `points()` 访问数据点。每个点对应服务器返回的一段时间。
 
-[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/services/struct.MinuteService.html#method.today)
+### 分时点字段
+
+| Rust 方法 | Python 字段 | 含义 |
+| --- | --- | --- |
+| `price().as_f64()` | `price` | 按证券价格精度换算后的成交价。 |
+| `average()` | `avg_price` | 可选均价，使用 `map(|price| price.as_f64())` 读取数值。 |
+| `volume()` | `volume` | 这一分时点的成交量。 |
+| `price_field()` | `price_field` | 回包中编码的价格整数，第一点为初始值，后续点为相对第一点的增量。 |
+| `avg_field()` | `avg_field` | 回包中编码的均价整数，第一点为初始值，后续点为相对第一点的增量。 |
+| `price_raw()` | `price_raw` | 还原后的价格整数，尚未按证券精度换算。 |
+| `avg_raw()` | `avg_raw` | 还原后的均价整数，尚未按证券精度换算。 |
+| `price_delta_raw()` | `price_delta_raw` | 当日分时返回 `None`，历史分时使用这个字段。 |
+| `aux_delta_raw()` | `aux_delta_raw` | 当日分时返回 `None`，历史分时使用这个字段。 |
+
+原始整数字段返回 `Option<i64>`，可以直接与 Python 的同名字段核对。读取这些字段无需开启完整回包保留。
+
+```rust
+for point in series.points().iter().take(5) {
+    println!("价格 {}，原始整数 {:?}，本点编码 {:?}",
+        point.price().as_f64(), point.price_raw(), point.price_field());
+}
+```
+
+[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.5/eltdx/services/struct.MinuteService.html#method.today)
 
 ## 出错与关闭
 

@@ -84,6 +84,58 @@ fn request_count(request: &RequestFrame) -> u16 {
 }
 
 #[test]
+fn price_deltas_survive_normal_and_delisted_domain_projection(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start(|request| match request.msg_type {
+        0x044d => catalog(request),
+        0x052d | 0x052b => {
+            let mut body = vec![1, 0];
+            body.extend_from_slice(&20261126_u32.to_le_bytes());
+            body.extend_from_slice(&[10, 2, 3, 0x41]);
+            if request.msg_type == 0x052b {
+                body.push(1);
+            } else {
+                body.extend_from_slice(&[0; 4]);
+            }
+            body.extend_from_slice(&[0; 4]);
+            if request.msg_type == 0x052b {
+                body.extend_from_slice(&[1, 2, 3, 4]);
+            }
+            body
+        }
+        _ => panic!("unexpected command 0x{:04x}", request.msg_type),
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let options = OperationOptions::default();
+    let normal = client.klines().page(
+        &id("sh600000"),
+        &KlineQuery::new()
+            .with_period(KlinePeriod::Day)?
+            .with_count(1)?,
+        &options,
+    )?;
+    let delisted = client.klines().delisted_page(
+        &id("sh600000"),
+        &DelistedQuery::new().with_count(1)?,
+        &options,
+    )?;
+    for series in [&normal, &delisted] {
+        let bar = &series.bars().items()[0];
+        assert_eq!(bar.open_delta_raw(), Some(10));
+        assert_eq!(bar.close_delta_raw(), Some(2));
+        assert_eq!(bar.high_delta_raw(), Some(3));
+        assert_eq!(bar.low_delta_raw(), Some(-1));
+        assert!(series.meta().raw().is_none());
+    }
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
 fn collect_continues_after_short_pages_and_reverses_only_page_order(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let offsets = Arc::new(Mutex::new(Vec::new()));

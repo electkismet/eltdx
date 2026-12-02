@@ -656,7 +656,9 @@ fn empty_file_chunk_does_not_return_terminal_padding() -> Case {
         frame(&mut stream, &[1, 0, 0, 0, 0, 0, 0, 0, 0])?;
         eof(&mut stream)
     })?;
-    let client = MacClient::builder().with_endpoints(vec![endpoint]).build()?;
+    let client = MacClient::builder()
+        .with_endpoints(vec![endpoint])
+        .build()?;
     let bytes = client.download_chunk(
         &DownloadChunkQuery::new(RemoteFileName::new("missing.bin")?),
         &OperationOptions::default(),

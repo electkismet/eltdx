@@ -154,6 +154,10 @@ fn explicit_memory_board_quotes_keep_definition_order_and_join_reversed_snapshot
         )
         .unwrap();
     assert_eq!(
+        table.prepared_date(),
+        Some(TradingDate::new(2026, 11, 16).unwrap())
+    );
+    assert_eq!(
         table
             .rows()
             .iter()

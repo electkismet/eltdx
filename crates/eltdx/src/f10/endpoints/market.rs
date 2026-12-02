@@ -932,10 +932,18 @@ fn board_member(
         report_period,
     })
 }
-fn record_key(row: &Row, context: &OperationContext) -> Result<Vec<u8>> {
+fn record_key(row: &Row, section: &str, context: &OperationContext) -> Result<Vec<u8>> {
     let mut values = Vec::new();
-    for &attribute in super::super::collection::BOARD_RECORD_ATTRIBUTES {
-        let name = super::super::collection::column("board_members", attribute);
+    let (method, attributes): (&str, &[&str]) = if section == "board_members" {
+        (
+            "board_members",
+            super::super::collection::BOARD_RECORD_ATTRIBUTES,
+        )
+    } else {
+        ("index_tracking_products", &["code", "market_id"])
+    };
+    for &attribute in attributes {
+        let name = super::super::collection::column(method, attribute);
         context.check_boundary(TimeoutPhase::Aggregate)?;
         let cell = if matches!(name, "N001" | "N003") {
             // Match the public text projection used in the record identity.
@@ -957,6 +965,11 @@ fn record_key(row: &Row, context: &OperationContext) -> Result<Vec<u8>> {
                 }
                 _ => JsonValue::Null,
             }
+        } else if section == "index_etfs" && name == "sc" {
+            // Numeric and textual market IDs identify the same fund.
+            integer(row, name)
+                .map(JsonValue::from)
+                .unwrap_or(JsonValue::Null)
         } else {
             match value(row, name) {
                 Some(value) => crate::f10::json::clone_value(value, &mut || {
@@ -1019,6 +1032,7 @@ impl F10Client {
         let maximum = (query.max_pages.get() as usize).min(query.limits.max_pages());
         let mut index = 1_usize;
         let mut snapshot_attempted = false;
+        let complete_snapshot = matches!(section, "board_members" | "index_etfs");
         let mut rows = Vec::new();
         let mut responses = Vec::new();
         let mut metadata = super::super::response::MetaCollector::default();
@@ -1049,13 +1063,13 @@ impl F10Client {
                 if reported_total.is_none() {
                     reported_total = total(&mut response, context)?;
                 }
-                if section == "board_members"
+                if complete_snapshot
                     && query.all_pages
                     && reported_total.is_some_and(|total| total > query.limits.max_records() as u64)
                 {
                     return Err(Error::new(
                         ErrorKind::LimitExceeded,
-                        "F10 board total exceeds collection record limit",
+                        "F10 market total exceeds collection record limit",
                     ));
                 }
                 let batch = response.take_first_rows();
@@ -1064,7 +1078,7 @@ impl F10Client {
                 let before = rows.len();
                 for row in batch {
                     context.check_boundary(TimeoutPhase::Aggregate)?;
-                    if section == "board_members" {
+                    if section == "board_members" || (complete_snapshot && query.all_pages) {
                         keys.try_reserve(1).map_err(|error| {
                             Error::new(
                                 ErrorKind::LimitExceeded,
@@ -1072,7 +1086,7 @@ impl F10Client {
                             )
                             .with_source(error)
                         })?;
-                        if !keys.insert(record_key(&row, context)?) {
+                        if !keys.insert(record_key(&row, section, context)?) {
                             continue;
                         }
                     }
@@ -1099,11 +1113,11 @@ impl F10Client {
                     .with_source(error)
                 })?;
                 responses.push(response);
-                if section == "board_members" && query.all_pages && !business_error {
+                if complete_snapshot && query.all_pages && !business_error {
                     if let Some(total) = reported_total
                         .filter(|total| !snapshot_attempted && *total > rows.len() as u64)
                     {
-                        // Same-date rows can change position between requests. A
+                        // Rows can change position between requests. A
                         // single full response avoids gaps across page boundaries.
                         size = total as usize;
                         snapshot_attempted = true;
@@ -1129,7 +1143,7 @@ impl F10Client {
                     if incomplete && wire_count < size {
                         return Err(Error::new(
                             ErrorKind::MissingData,
-                            "F10 board collection is incomplete after the final page",
+                            "F10 market collection is incomplete after the final page",
                         )
                         .with_context("completion", "incomplete")
                         .with_context("collected", rows.len().to_string())
@@ -1155,10 +1169,10 @@ impl F10Client {
                         meta: std::mem::take(&mut metadata).finish(),
                     }));
                 }
-                if section == "board_members" && rows.len() == before {
+                if complete_snapshot && rows.len() == before {
                     return Err(Error::new(
                         ErrorKind::MissingData,
-                        "F10 board pagination made no new-record progress",
+                        "F10 market pagination made no new-record progress",
                     )
                     .with_context("completion", "incomplete")
                     .with_context("page", index.to_string()));

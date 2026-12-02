@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.4"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.5"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, SecurityId, TdxClient, TradingDate};
@@ -53,7 +53,28 @@ let batch = client.minutes().history_many(&[id], date, &options)?;
 
 用 `points()` 访问数据点。每个点对应服务器返回的一段时间。
 
-[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/services/struct.MinuteService.html#method.history)
+### 分时点字段
+
+| Rust 方法 | Python 字段 | 含义 |
+| --- | --- | --- |
+| `price().as_f64()` | `price` | 按证券价格精度换算后的成交价。 |
+| `volume()` | `volume` | 这一分时点的成交量。 |
+| `average()` | `avg_price` | 历史回包没有确认的均价字段，返回 `None`。 |
+| `price_raw()` | `price_raw` | 累加后的价格整数，尚未按证券精度换算。 |
+| `price_delta_raw()` | `price_delta_raw` | 本点的原始价格增量。 |
+| `aux_delta_raw()` | `aux_delta_raw` | 本点的原始辅助增量，业务含义尚未确认。 |
+| `price_field()`、`avg_field()`、`avg_raw()` | 同名字段 | 历史回包没有这些字段，返回 `None`。 |
+
+原始整数字段返回 `Option<i64>`，可以直接与 Python 的同名字段核对。读取这些字段无需开启完整回包保留。
+
+```rust
+for point in series.points().iter().take(5) {
+    println!("价格 {}，价格增量 {:?}，辅助增量 {:?}",
+        point.price().as_f64(), point.price_delta_raw(), point.aux_delta_raw());
+}
+```
+
+[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.5/eltdx/services/struct.MinuteService.html#method.history)
 
 ## 出错与关闭
 

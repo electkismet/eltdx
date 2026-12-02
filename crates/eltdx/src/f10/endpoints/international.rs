@@ -213,9 +213,9 @@ impl HkPepbBandQuery {
     pub fn new(code: HongKongCode) -> Self {
         Self {
             code,
-            sjfw: String::new(),
-            tab_value: String::new(),
-            hqzq: String::new(),
+            sjfw: "1Y".into(),
+            tab_value: "PE".into(),
+            hqzq: "d".into(),
         }
     }
     pub fn code(&self) -> &HongKongCode {
@@ -385,15 +385,15 @@ impl F10Client {
 }
 
 code_endpoint!(SbNameQuery, sb_name, ThirdBoardCode, code, "CWServ.skef10_sb_idreq", wire [Literal("name"), Code]);
-section_endpoint!(SbProfileQuery, sb_profile, ThirdBoardCode, "001", code, section, "CWServ.skef10_sb_gsgk", wire [Code, Section]);
-section_endpoint!(SbTipsQuery, sb_tips, ThirdBoardCode, "001", code, section, "CWServ.skef10_sb_zxts", wire [Code, Section]);
+section_endpoint!(SbProfileQuery, sb_profile, ThirdBoardCode, "gsjbqk", code, section, "CWServ.skef10_sb_gsgk", wire [Code, Section]);
+section_endpoint!(SbTipsQuery, sb_tips, ThirdBoardCode, "gsds", code, section, "CWServ.skef10_sb_zxts", wire [Code, Section]);
 section_endpoint!(SbEventsQuery, sb_events, ThirdBoardCode, "ydjy", code, section, "CWServ.skef10_sb_jyds", wire [Code, Section]);
 section_endpoint!(SbCapitalQuery, sb_capital, ThirdBoardCode, "gbjg", code, section, "CWServ.skef10_sb_gbjg", wire [Code, Section]);
 section_endpoint!(SbShareholdersQuery, sb_shareholders, ThirdBoardCode, "sdgd", code, section, "CWServ.skef10_sb_gdyj", wire [Code, Section]);
-section_endpoint!(SbComplianceQuery, sb_compliance, ThirdBoardCode, "001", code, section, "CWServ.skef10_sb_hgyy", wire [Code, Section]);
-section_endpoint!(SbDividendQuery, sb_dividend, ThirdBoardCode, "fh", code, section, "CWServ.skef10_sb_fhrz", wire [Code, Section]);
+section_endpoint!(SbComplianceQuery, sb_compliance, ThirdBoardCode, "wgycf", code, section, "CWServ.skef10_sb_hgyy", wire [Code, Section]);
+section_endpoint!(SbDividendQuery, sb_dividend, ThirdBoardCode, "fhpx", code, section, "CWServ.skef10_sb_fhrz", wire [Code, Section]);
 section_endpoint!(SbFinanceQuery, sb_finance, ThirdBoardCode, "zcfzb", code, section, "CWServ.skef10_sb_cwfx", wire [Code, Section]);
-section_endpoint!(SbBusinessQuery, sb_business, ThirdBoardCode, "001", code, section, "CWServ.skef10_sb_jyfx", wire [Code, Section]);
-section_endpoint!(SbMajorEventsQuery, sb_major_events, ThirdBoardCode, "001", code, section, "CWServ.skef10_sb_zdsx", wire [Code, Section]);
-section_endpoint!(SbNewsQuery, sb_news, ThirdBoardCode, "001", code, section, "CWServ.skef10_sb_gszx", wire [Code, Section]);
+section_endpoint!(SbBusinessQuery, sb_business, ThirdBoardCode, "zyyw", code, section, "CWServ.skef10_sb_jyfx", wire [Code, Section]);
+section_endpoint!(SbMajorEventsQuery, sb_major_events, ThirdBoardCode, "gljy", code, section, "CWServ.skef10_sb_zdsx", wire [Code, Section]);
+section_endpoint!(SbNewsQuery, sb_news, ThirdBoardCode, "gsxw", code, section, "CWServ.skef10_sb_gszx", wire [Code, Section]);
 section_endpoint!(SbIndustryCompareQuery, sb_industry_compare, ThirdBoardCode, "hyxx", code, section, "CWServ.skef10_sb_hybj", wire [Code, Section]);

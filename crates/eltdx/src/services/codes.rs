@@ -1023,7 +1023,8 @@ fn security_row(
             row.category_reason.to_owned(),
             board,
             row.board_reason().to_owned(),
-        ),
+        )
+        .with_wire_fields(row.previous_close_raw, row.unknown0_raw, row.unknown3_raw),
         row.record_range,
     ))
 }

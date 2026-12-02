@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.4"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.5"`。
 
 ```rust
 use eltdx::{FinanceQuery, OperationOptions, Result, SecurityId, TdxClient};
@@ -54,9 +54,11 @@ let batches = client.corporate().finance_fields(&[id], &fields, &query, &options
 
 `finance` 返回 `Result<BatchOutcome<FinanceRecord>>`，`finance_fields` 返回 `Result<BatchOutcome<FinanceProjection>>`。批量结果保留各证券的独立状态，请逐项检查。
 
+`FinanceRecord::finance_info_raw()` 返回服务器原始财务区块，与 Python 的 `finance_info_raw` 对应。它保留浮点数的原始位，包括保留字段中的 NaN 位。默认查询也保留这段业务字节。需要整份响应时，再设置 `OperationOptions::with_raw(RawPolicy::RetainPayload)` 并读取 `meta().raw()`。
+
 批量返回保留输入顺序。通过 `state()` 区分 `Present` 和 `ConfirmedMissing`，`input_index()` 可映射回原输入。
 
-[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/services/struct.CorporateService.html#method.finance)
+[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.5/eltdx/services/struct.CorporateService.html#method.finance)
 
 ## 出错与关闭
 

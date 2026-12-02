@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source_revision": "af471f1adf38757f6aa0188968db8110eb23f6ad",
-  "review": "Additive Rust SDK adapters and dated price-rule options. Frozen source baseline remains unchanged. Existing parameters, defaults, aliases, fields and exports remain checked.",
+  "review": "Additive Rust SDK adapters, dated price-rule options, and the Hong Kong valuation-band defaults confirmed by the official client. Frozen source baseline remains unchanged. Other existing parameters, defaults, aliases, fields and exports remain checked.",
   "modules": {
     "src/eltdx/_bar_time.py": {
       "imports": [
@@ -827,7 +827,1007 @@
           "name": "modules",
           "asname": "_MODULES"
         }
-      ]
+      ],
+      "optional_method_parameters": {
+        "F10Client": [
+          {
+            "before": {
+              "name": "qh_inventory",
+              "async": false,
+              "signature": "qh_inventory(self, code: str) -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "qh_inventory",
+              "async": false,
+              "signature": "qh_inventory(self, code: str, *, start_date: str | None=None, end_date: str | None=None) -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "start_date",
+                  "kind": "keyword_only",
+                  "annotation": "str | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "end_date",
+                  "kind": "keyword_only",
+                  "annotation": "str | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "qyz_review",
+              "async": false,
+              "signature": "qyz_review(self, code: str) -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "qyz_review",
+              "async": false,
+              "signature": "qyz_review(self, code: str, *, section: str | None=None) -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "keyword_only",
+                  "annotation": "str | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "kjhz_finance",
+              "async": false,
+              "signature": "kjhz_finance(self, code: str) -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "kjhz_finance",
+              "async": false,
+              "signature": "kjhz_finance(self, code: str, *, section: str | None=None) -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "keyword_only",
+                  "annotation": "str | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "zczq_finance",
+              "async": false,
+              "signature": "zczq_finance(self, code: str) -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "zczq_finance",
+              "async": false,
+              "signature": "zczq_finance(self, code: str, *, section: str | None=None) -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "keyword_only",
+                  "annotation": "str | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "gz_finance",
+              "async": false,
+              "signature": "gz_finance(self, code: str) -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "gz_finance",
+              "async": false,
+              "signature": "gz_finance(self, code: str, *, section: str | None=None) -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "keyword_only",
+                  "annotation": "str | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          }
+        ]
+      },
+      "method_defaults": {
+        "F10Client": [
+          {
+            "before": {
+              "name": "hk_pepb_band",
+              "async": false,
+              "signature": "hk_pepb_band(self, code: str, *, sjfw: str='', tab_value: str='', hqzq: str='') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "sjfw",
+                  "kind": "keyword_only",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "''"
+                },
+                {
+                  "name": "tab_value",
+                  "kind": "keyword_only",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "''"
+                },
+                {
+                  "name": "hqzq",
+                  "kind": "keyword_only",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "''"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "hk_pepb_band",
+              "async": false,
+              "signature": "hk_pepb_band(self, code: str, *, sjfw: str='1Y', tab_value: str='PE', hqzq: str='d') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "sjfw",
+                  "kind": "keyword_only",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'1Y'"
+                },
+                {
+                  "name": "tab_value",
+                  "kind": "keyword_only",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'PE'"
+                },
+                {
+                  "name": "hqzq",
+                  "kind": "keyword_only",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'d'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "sb_profile",
+              "async": false,
+              "signature": "sb_profile(self, code: str, section: str='001') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'001'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "sb_profile",
+              "async": false,
+              "signature": "sb_profile(self, code: str, section: str='gsjbqk') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'gsjbqk'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "sb_tips",
+              "async": false,
+              "signature": "sb_tips(self, code: str, section: str='001') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'001'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "sb_tips",
+              "async": false,
+              "signature": "sb_tips(self, code: str, section: str='gsds') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'gsds'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "sb_compliance",
+              "async": false,
+              "signature": "sb_compliance(self, code: str, section: str='001') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'001'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "sb_compliance",
+              "async": false,
+              "signature": "sb_compliance(self, code: str, section: str='wgycf') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'wgycf'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "sb_business",
+              "async": false,
+              "signature": "sb_business(self, code: str, section: str='001') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'001'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "sb_business",
+              "async": false,
+              "signature": "sb_business(self, code: str, section: str='zyyw') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'zyyw'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "sb_major_events",
+              "async": false,
+              "signature": "sb_major_events(self, code: str, section: str='001') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'001'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "sb_major_events",
+              "async": false,
+              "signature": "sb_major_events(self, code: str, section: str='gljy') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'gljy'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "sb_news",
+              "async": false,
+              "signature": "sb_news(self, code: str, section: str='001') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'001'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "sb_news",
+              "async": false,
+              "signature": "sb_news(self, code: str, section: str='gsxw') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'gsxw'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "bond_finance",
+              "async": false,
+              "signature": "bond_finance(self, code: str, section: str='zcfzb') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'zcfzb'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "bond_finance",
+              "async": false,
+              "signature": "bond_finance(self, code: str, section: str='zcfz') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'zcfz'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "stock_finance_weights",
+              "async": false,
+              "signature": "stock_finance_weights(self, code: str, section: str='zcfzb') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'zcfzb'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "stock_finance_weights",
+              "async": false,
+              "signature": "stock_finance_weights(self, code: str, section: str='bmg') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'bmg'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "sb_dividend",
+              "async": false,
+              "signature": "sb_dividend(self, code: str, section: str='fh') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'fh'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "sb_dividend",
+              "async": false,
+              "signature": "sb_dividend(self, code: str, section: str='fhpx') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "code",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "section",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'fhpx'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "hy_stage_rise",
+              "async": false,
+              "signature": "hy_stage_rise(self, hy: str, flag: str='e') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "hy",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "flag",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'e'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            },
+            "after": {
+              "name": "hy_stage_rise",
+              "async": false,
+              "signature": "hy_stage_rise(self, hy: str, flag: str='1m') -> F10Response",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "hy",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "flag",
+                  "kind": "positional_or_keyword",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "'1m'"
+                }
+              ],
+              "returns": "F10Response",
+              "decorators": []
+            }
+          }
+        ]
+      }
     },
     "src/eltdx/f10/fields.py": {
       "imports": [

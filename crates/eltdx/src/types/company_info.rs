@@ -6,6 +6,7 @@ pub struct Table<T> {
     rows: Vec<T>,
     meta: ResultMeta,
     end: Option<super::EndEvidence>,
+    pub(super) context_date: Option<super::TradingDate>,
 }
 impl<T> Table<T> {
     pub(crate) fn new(rows: Vec<T>, meta: ResultMeta) -> Self {
@@ -13,10 +14,15 @@ impl<T> Table<T> {
             rows,
             meta,
             end: None,
+            context_date: None,
         }
     }
     pub(crate) fn with_end(mut self, end: super::EndEvidence) -> Self {
         self.end = Some(end);
+        self
+    }
+    pub(crate) fn with_context_date(mut self, date: Option<super::TradingDate>) -> Self {
+        self.context_date = date;
         self
     }
     pub fn rows(&self) -> &[T] {

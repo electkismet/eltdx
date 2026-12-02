@@ -85,7 +85,7 @@ impl HelperService {
             });
         }
         context.finish()?;
-        Ok(Table::new(rows, common))
+        Ok(Table::new(rows, common).with_context_date(Some(target)))
     }
 
     pub fn board_member_quotes(

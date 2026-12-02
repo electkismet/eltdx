@@ -194,6 +194,24 @@ def test_f10_call_and_params_keep_instance_overrides_and_original_body(monkeypat
     assert calls[-1] == ("Other", (5,))
 
 
+@pytest.mark.parametrize("method,suffix,section", [
+    ("sb_profile", "gsgk", "gsjbqk"),
+    ("sb_tips", "zxts", "gsds"),
+    ("sb_compliance", "hgyy", "wgycf"),
+    ("sb_business", "jyfx", "zyyw"),
+    ("sb_major_events", "zdsx", "gljy"),
+    ("sb_news", "gszx", "gsxw"),
+])
+def test_third_board_defaults_use_official_page_sections(monkeypatch, method, suffix, section):
+    client = f10.F10Client()
+    calls = []
+    monkeypatch.setattr(client, "call", lambda entry, *, params: calls.append((entry, params)))
+    getattr(client, method)("430047")
+    assert calls[-1] == (f"CWServ.skef10_sb_{suffix}", ("430047", section))
+    getattr(client, method)("430047", section="001")
+    assert calls[-1] == (f"CWServ.skef10_sb_{suffix}", ("430047", "001"))
+
+
 @pytest.mark.parametrize("method,value,expected", [
     ("_us_code", "BRK.B", "B"), ("_us_code", "us.brk-b", "BRK-B"),
     ("_us_code", "74.中一", "中一"), ("_us_code", "ß", "SS"),
@@ -301,10 +319,13 @@ def test_f10_legacy_network_timeout_keeps_transport_error_cause(monkeypatch):
     ("sb_profile", "bj430047", {"section": "custom"}, "CWServ.skef10_sb_gsgk", ("430047", "custom")),
     ("bond_profile", "sh113043", {}, "CWServ.skef10_bond_kzz_zqgk", ("sdcyrbgq", "113043", "")),
     ("gz_profile", "sz123001", {}, "CWServ.skef10_bond_gz_zjgk", ("zqgk", "123001", "0")),
-    ("qyz_review", "113043", {}, "CWServ.skef10_bond_qyz_gsps", ("113043", "1")),
+    ("qyz_review", "113043", {}, "CWServ.skef10_bond_qyz_gsps", ("bdsm", "113043")),
     ("gzhg_quotes", "sh204001", {"section": "zqsj"}, "CWServ.skef10_bond_gzhg_zqxx", ("zqsj", "204001")),
-    ("zczq_finance", "sz123001", {}, "CWServ.skef10_bond_zczqh_cwfx", ("t", "123001", "0")),
-    ("kjhz_finance", "sz123001", {}, "CWServ.skef10_bond_kjhz_cwfx", ("t", "123001")),
+    ("zczq_finance", "sz123001", {}, "CWServ.skef10_bond_zczqh_cwfx", ("zcfz", "123001", "0")),
+    ("kjhz_profile", "sh132026", {}, "CWServ.skef10_bond_kjhz_zqgk", ("zqzl", "132026")),
+    ("kjhz_finance", "sz123001", {}, "CWServ.skef10_bond_kjhz_cwfx", ("zcfz", "123001")),
+    ("gz_finance", "sh019547", {}, "CWServ.skef10_bond_gz_cwfx", ("zcfz", "019547", "1")),
+    ("bond_finance", "sh113052", {}, "CWServ.skef10_bond_kzz_cwfx", ("zcfz", "113052")),
     ("bond_bulletin", "sz123001", {}, "CWServ.skef10_bond_zjzx", ("123001", "0")),
     ("hy_index", "881319", {}, "CWServ.skef10_hy_idsy", ("002", "881319")),
     ("hy_fund_holdings", "881319", {"section": "open"}, "CWServ.skef10_hy_hysj_jjzb", ("open", "881319", "")),
@@ -321,6 +342,24 @@ def test_f10_fixed_templates_preserve_original_public_requests(method, code, opt
 
     assert getattr(Client(), method)(code, **options) is result
     assert calls == [(entry, arguments)]
+
+
+@pytest.mark.parametrize("method,entry,tail", [
+    ("bond_finance", "CWServ.skef10_bond_kzz_cwfx", ("113052",)),
+    ("gz_finance", "CWServ.skef10_bond_gz_cwfx", ("113052", "1")),
+    ("kjhz_finance", "CWServ.skef10_bond_kjhz_cwfx", ("113052",)),
+    ("zczq_finance", "CWServ.skef10_bond_zczqh_cwfx", ("113052", "1")),
+])
+@pytest.mark.parametrize("section", ["zcfz", "lrb", "xjll", "custom"])
+def test_bond_finance_selects_official_report_and_keeps_explicit_sections(method, entry, tail, section):
+    calls = []
+
+    class Client(f10.F10Client):
+        def params(self, selected_entry, *arguments):
+            calls.append((selected_entry, arguments))
+
+    getattr(Client(), method)("sh113052", section=section)
+    assert calls == [(entry, (section, *tail))]
 
 
 def test_f10_fixed_template_resolves_params_before_code_and_market(monkeypatch):
@@ -431,7 +470,7 @@ def test_f10_fixed_template_keeps_open_section_identity():
     ("mg_shareholders", "006", ("006", "AAPL", 1, 10)),
     ("mg_shareholders", "custom", ("custom", "AAPL", "page", "size")),
     ("mg_market", "001", ("001", "AAPL", "page", "size")),
-    ("mg_market", "003", ("003", "AAPL", 0, 0)),
+    ("mg_market", "003", ("003", "AAPL", 0, "size")),
 ])
 def test_f10_page_branches_keep_raw_objects_and_fixed_numbers(method, section, expected):
     client = f10.F10Client()
@@ -540,6 +579,8 @@ def test_f10_page_branch_keeps_equality_failure_and_skips_params():
 
 
 @pytest.mark.parametrize("method,code,options,entry,values", [
+    ("hk_pepb_band", "700", {}, "CWServ.skef10_hk_sdfx_pepb_band", ("001", "00700", "1Y", "PE", "d")),
+    ("hk_pepb_band", "700", {"sjfw": "", "tab_value": "", "hqzq": ""}, "CWServ.skef10_hk_sdfx_pepb_band", ("001", "00700", "", "", "")),
     ("hk_pepb_band", "700", {"sjfw": "2Y", "tab_value": "pe", "hqzq": "week"}, "CWServ.skef10_hk_sdfx_pepb_band", ("001", "00700", "2Y", "pe", "week")),
     ("hk_valuation", "700", {"item_id": "raw"}, "CWServ.skef10_hk_sdfx_gzfx", ("00700", "raw")),
     ("hk_analyst_forecast", "700", {"start": " 2025-01-02 ", "end": "2026-01-03"}, "CWServ.skef10_hk_sdfx_fxysyfx", ("00700", "20250102", "20260103")),
@@ -1336,6 +1377,60 @@ def test_f10_board_requested_page_does_not_refetch_snapshot():
                                    result_sets=(SimpleNamespace(key="total", rows=({"zs": 5001},)),))
 
     result = Client().board_members("880501", all_pages=False, page_size=2)
+    assert calls == [(1, 2)]
+    assert result.count == 1 and result.total == 5001
+
+
+@pytest.mark.parametrize("capped", [False, True])
+def test_f10_tracking_snapshot_prevents_repeated_and_missing_funds(capped):
+    calls = []
+    rows = tuple({"N001": code, "sc": 33, "N011": nav}
+                 for code, nav in (("510300", 4.0), ("030084", 0.944), ("031394", 1.0)))
+
+    class Client(f10.F10Client):
+        def market_report(self, code, section, *, page, page_size):
+            calls.append((page, page_size))
+            if page == 1:
+                batch = rows[:2] if page_size == 2 or capped else rows
+            else:
+                # The ordinary second page repeats a fund with a changed NAV.
+                batch = ({**rows[1], "N011": 0.943},) if not capped else rows[2:]
+            return SimpleNamespace(first_table=SimpleNamespace(rows=batch),
+                                   result_sets=(SimpleNamespace(key="total", rows=({"zs": 3},)),))
+
+    result = Client().index_tracking_products("000300", page_size=2)
+    assert tuple(row.code for row in result.rows) == ("510300", "030084", "031394")
+    assert result.count == result.total == 3
+    assert calls == ([(1, 2), (1, 3), (2, 2)] if capped else [(1, 2), (1, 3)])
+
+
+@pytest.mark.parametrize("case", ["duplicates", "empty", "limit", "records"])
+def test_f10_tracking_rejects_incomplete_snapshot(case):
+    calls = []
+    rows = ({"N001": "510300", "sc": 33}, {"N001": "030084", "sc": 33})
+
+    class Client(f10.F10Client):
+        def market_report(self, code, section, *, page, page_size):
+            calls.append((page, page_size))
+            batch = rows if len(calls) == 1 else (() if case == "empty" else rows + rows)
+            return SimpleNamespace(first_table=SimpleNamespace(rows=batch),
+                                   result_sets=(SimpleNamespace(key="total", rows=({"zs": 10001 if case == "records" else 3},)),))
+
+    with pytest.raises(RuntimeError, match="(?i)collection.*(incomplete|limit)"):
+        Client().index_tracking_products("000300", page_size=2, max_pages=1 if case == "limit" else 3)
+    assert len(calls) <= 3
+
+
+def test_f10_tracking_requested_page_preserves_partial_result():
+    calls = []
+
+    class Client(f10.F10Client):
+        def market_report(self, code, section, *, page, page_size):
+            calls.append((page, page_size))
+            return SimpleNamespace(first_table=SimpleNamespace(rows=({"N001": "510300"},)),
+                                   result_sets=(SimpleNamespace(key="total", rows=({"zs": 5001},)),))
+
+    result = Client().index_tracking_products("000300", page_size=2, all_pages=False)
     assert calls == [(1, 2)]
     assert result.count == 1 and result.total == 5001
 

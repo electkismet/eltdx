@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.4"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.5"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, TdxClient};
@@ -25,7 +25,9 @@ fn main() -> Result<()> {
     let options = OperationOptions::default();
     let result = client.helpers().limit_ladder(&query, &options);
     let closed = client.close();
-    for row in result?.rows().iter().take(5) {
+    let table = result?;
+    println!("交易日 {:?}", table.trade_date());
+    for row in table.rows().iter().take(5) {
         println!("梯队 {:?}", row.ladder_level());
     }
     closed
@@ -42,10 +44,12 @@ fn main() -> Result<()> {
 
 `rows()` 读取短线指标，包含涨停梯队、封单等字段。请求失败时通过 `Result` 返回错误。
 
+`trade_date()` 返回 `Option<TradingDate>`，对应 Python 的 `trade_date`。即使当天没有股票满足筛选条件，也保留本次查询确认的交易日。显式传入空证券列表时返回 `None`。
+
 
 
 `with_stats`、`with_refresh_stats` 调整统计资源。`with_count(None)` 不单独限制结果条数。
 
-[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.4/eltdx/helpers/struct.HelperService.html#method.limit_ladder)
+[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.5/eltdx/helpers/struct.HelperService.html#method.limit_ladder)
 
 计算 A 股封单额与成交额之比时，HQ 快照未标明币种的成交额按协议人民币口径参与计算，结果元信息包含 `shortline.amount_unit` 诊断。明确标为其他币种的成交额继续保留原单位。

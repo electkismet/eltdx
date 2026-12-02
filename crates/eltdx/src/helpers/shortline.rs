@@ -69,9 +69,9 @@ impl HelperService {
             count,
             matches!(query.selection(), SecuritySelection::AllAShares),
         )?;
-        let (_, result) = self.ladder_in_context(query, &context)?;
+        let (target, result) = self.ladder_in_context(query, &context)?;
         context.finish()?;
-        Ok(result)
+        Ok(result.with_context_date(target))
     }
 
     /// The caller freezes the complete work budget before entering this seam.
@@ -1235,6 +1235,7 @@ mod source_cases {
                     QuantityUnit::Shares,
                 )),
             )],
+            bytes::Bytes::new(),
             ResultMeta::default(),
         )
     }

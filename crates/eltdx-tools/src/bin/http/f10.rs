@@ -9,7 +9,9 @@ const SIGNATURES: &[(&str, &str)] = &[
     ("call", "entry body=null ; params=null"),
     ("params", "entry"),
     ("limit_up_down_list limit_board_ladder", "start_date=null end_date=null ; include_summary=false"),
-    ("stock_info business_periods topic_ids mg_name mg_profile mg_business mg_industry mg_industry_compare mg_announcements mg_topic hk_name hk_topic hk_price_chart sb_name bond_profile gz_finance qyz_guarantee qyz_rate qyz_review gzhg_info zczq_profile zczq_finance kjhz_profile kjhz_finance kjhz_guarantee bond_bulletin qh_inventory allotment_dates announcements news roadshows stock_history_trend", "code"),
+    ("stock_info business_periods topic_ids mg_name mg_profile mg_business mg_industry mg_industry_compare mg_announcements mg_topic hk_name hk_topic hk_price_chart sb_name bond_profile qyz_guarantee qyz_rate qyz_review gzhg_info zczq_profile kjhz_profile kjhz_guarantee bond_bulletin allotment_dates announcements news roadshows stock_history_trend", "code"),
+    ("gz_finance zczq_finance kjhz_finance", "code ; section=:zcfz"),
+    ("qh_inventory", "code ; start_date=null end_date=null"),
     ("company_profile", "code section=:8"),
     ("business_composition", "code report_date=null"),
     ("shareholders", "code section=:count ; report_date=null kind=:000 filter1=: filter2=: page=1 page_size=20"),
@@ -20,14 +22,23 @@ const SIGNATURES: &[(&str, &str)] = &[
     ("trading_report", "code section=:margin ; arg=: date=null page=1 page_size=20"),
     ("fund_report", "code section=:basic ; arg=: date=null page=1 page_size=20"),
     ("mg_tips", "code section=:zxdt"),
-    ("mg_finance hk_finance sb_finance bond_finance stock_finance_weights", "code section=:zcfzb"),
+    ("mg_finance hk_finance sb_finance", "code section=:zcfzb"),
+    ("bond_finance", "code section=:zcfz"),
+    ("stock_finance_weights", "code section=:bmg"),
     ("mg_finance_indicator hk_finance_indicator", "code section=:jbzb"),
-    ("mg_dividend sb_dividend dividend_financing", "code section=:fh"),
+    ("mg_dividend dividend_financing", "code section=:fh"),
+    ("sb_dividend", "code section=:fhpx"),
     ("mg_capital", "code section=:001 page=1"),
     ("mg_shareholders", "code section=:006 ; page=1 page_size=10"),
     ("mg_directors", "code section=:ds"),
     ("mg_market", "code section=:001 ; page=1 page_size=20"),
-    ("mg_rating mg_deep_analysis hk_capital_flow sb_profile sb_tips sb_compliance sb_business sb_major_events sb_news", "code section=:001"),
+    ("mg_rating mg_deep_analysis hk_capital_flow", "code section=:001"),
+    ("sb_profile", "code section=:gsjbqk"),
+    ("sb_tips", "code section=:gsds"),
+    ("sb_compliance", "code section=:wgycf"),
+    ("sb_business", "code section=:zyyw"),
+    ("sb_major_events", "code section=:gljy"),
+    ("sb_news", "code section=:gsxw"),
     ("hk_tips hk_events hk_profile hk_executives hk_capital hk_shareholders hk_business hk_industry_compare bond_announcements", "code section=:1"),
     ("hk_related", "code section=:6"),
     ("hk_market hk_news", "code section=:3"),
@@ -51,7 +62,7 @@ const SIGNATURES: &[(&str, &str)] = &[
     ("kjhz_exchange", "code section=:jgtzzst"),
     ("bond_terms", "code section=:hstk"),
     ("hy_summary", "hy section=:hqtj"),
-    ("hy_stage_rise", "hy flag=:e"),
+    ("hy_stage_rise", "hy flag=:1m"),
     ("hy_profile hy_major_holders hy_index", "hy"),
     ("hy_commentary hy_capital_stats hy_capital_flow hy_analyst_index hy_rating_summary", "hy section=:001"),
     ("hy_news", "hy section=:hydt"),
@@ -186,6 +197,22 @@ pub(super) fn call(client: &TdxClient, method: &str, params: Value) -> Result<Va
                 .with_report_date(optional_date(&args, "report_date")?),
             &options,
         )?,
+        "qh_inventory" => {
+            let mut query = f10::QhInventoryQuery::new(f10::FuturesCode::new(code()?)?);
+            match (
+                optional_date(&args, "start_date")?,
+                optional_date(&args, "end_date")?,
+            ) {
+                (Some(start), Some(end)) => query = query.with_date_range(start, end)?,
+                (None, None) => {}
+                _ => {
+                    return Err(RpcError::value(
+                        "start_date and end_date must be provided together",
+                    ))
+                }
+            }
+            sdk.qh_inventory(&query, &options)?
+        }
         "topic_compare_first" => sdk.topic_compare_first(
             &f10::TopicCompareFirstQuery::new(security(&code()?)?.into())
                 .with_section(f10::SectionCode::new("topic_compare_first", &section)?)?
@@ -203,7 +230,7 @@ pub(super) fn call(client: &TdxClient, method: &str, params: Value) -> Result<Va
         }
         _ => {
             if let Some(response) = report(&sdk, method, &args, &section)? {
-                return Ok(project(&response)?);
+                return project(&response);
             }
             if let Some(body) = object_body(method, &args)? {
                 return execute(
@@ -644,5 +671,60 @@ fn market_name(market: Option<u16>) -> Option<&'static str> {
         Some(1) => Some("sh"),
         Some(2) => Some("bj"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repaired_f10_defaults_match_sdk_requests() -> Result<()> {
+        for (method, section) in [
+            ("stock_finance_weights", "bmg"),
+            ("bond_finance", "zcfz"),
+            ("kjhz_finance", "zcfz"),
+            ("zczq_finance", "zcfz"),
+            ("gz_finance", "zcfz"),
+            ("sb_profile", "gsjbqk"),
+            ("sb_tips", "gsds"),
+            ("sb_compliance", "wgycf"),
+            ("sb_business", "zyyw"),
+            ("sb_major_events", "gljy"),
+            ("sb_news", "gsxw"),
+            ("sb_dividend", "fhpx"),
+        ] {
+            let args = bind(method, json!(["600000"]))?;
+            assert_eq!(args.get::<String>("section")?, section, "{method}");
+            let args = bind(method, json!({"code": "600000", "section": "custom"}))?;
+            assert_eq!(args.get::<String>("section")?, "custom", "{method}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stage_rise_defaults_to_one_month() -> Result<()> {
+        assert_eq!(
+            bind("hy_stage_rise", json!(["880301"]))?.get::<String>("flag")?,
+            "1m"
+        );
+        assert_eq!(
+            bind("hy_stage_rise", json!({"hy": "880301", "flag": "3y"}))?.get::<String>("flag")?,
+            "3y"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn inventory_date_range_accepts_keyword_arguments() -> Result<()> {
+        let args = bind(
+            "qh_inventory",
+            json!({
+                "code": "cu", "start_date": "20261125", "end_date": "20261201"
+            }),
+        )?;
+        assert_eq!(optional_date(&args, "start_date")?.unwrap().year(), 2026);
+        assert!(optional_date(&bind("qh_inventory", json!(["cu"]))?, "start_date")?.is_none());
+        Ok(())
     }
 }

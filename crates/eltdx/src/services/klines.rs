@@ -1175,7 +1175,13 @@ fn project_bar(
         row.volume_raw,
         row.amount_raw,
         row.unknown_suffix_raw,
-    ))
+    )
+    .with_price_deltas(Some([
+        row.open_delta_raw,
+        row.close_delta_raw,
+        row.high_delta_raw,
+        row.low_delta_raw,
+    ])))
 }
 
 #[derive(Clone, Copy)]
