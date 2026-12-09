@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = REPO_ROOT / "docs" / "assets" / "interface-catalog-data.js"
 README_BANNER_RELATIVE = ".github/assets/eltdx-readme-banner-v3.3.7.png"
 README_BANNER_PATH = REPO_ROOT / README_BANNER_RELATIVE
-SPONSOR_BANNER_PATH = REPO_ROOT / "docs" / "assets" / "astlane-sponsor.svg"
+SPONSOR_BANNER_PATH = REPO_ROOT / "docs" / "assets" / "nexsi-sponsor.svg"
 
 
 def _catalog() -> dict:
@@ -549,16 +549,16 @@ def test_readme_promotes_the_static_pages_catalog() -> None:
     ) == (1250, 696)
 
 
-def test_readme_shows_the_astlane_sponsor_banner() -> None:
+def test_readme_shows_the_nexsi_sponsor_banner() -> None:
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     sponsor = SPONSOR_BANNER_PATH.read_text(encoding="utf-8")
 
     catalog_position = readme.index(f'src="{README_BANNER_RELATIVE}"')
     license_position = readme.index("## 许可证")
-    sponsor_position = readme.index('src="docs/assets/astlane-sponsor.svg"')
+    sponsor_position = readme.index('src="docs/assets/nexsi-sponsor.svg"')
     assert catalog_position < sponsor_position < license_position
-    assert 'href="https://api.astlane.com/"' in readme
-    assert '<title id="title">Astlane 赞助 eltdx token</title>' in sponsor
+    assert 'href="https://nexsi.uk/"' in readme
+    assert '<title id="title">Nexsi 赞助 eltdx token</title>' in sponsor
 
 
 def test_current_docs_match_v2_pagination_and_parameter_contracts() -> None:

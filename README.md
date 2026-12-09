@@ -23,8 +23,8 @@
 </a>
 
 <p align="center">
-  <a href="https://api.astlane.com/">
-    <img alt="Astlane token 赞助方" src="docs/assets/astlane-sponsor.svg" width="860">
+  <a href="https://nexsi.uk/">
+    <img alt="Nexsi token 赞助方" src="docs/assets/nexsi-sponsor.svg" width="860">
   </a>
 </p>
 
