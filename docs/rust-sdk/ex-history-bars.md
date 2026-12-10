@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中启用 `eltdx = { version = "=3.4.0-beta.6", features = ["ex"] }`。示例函数接收调用方已配置的 EX 客户端。使用结束后调用方应关闭客户端。
+在 `Cargo.toml` 中启用 `eltdx = { version = "=3.4.0-beta.7", features = ["ex"] }`。示例函数接收调用方已配置的 EX 客户端。使用结束后调用方应关闭客户端。
 
 客户端的服务器地址与连接步骤见 [连接配置](ex-connection.md)。 证券身份应取自同一服务器的市场和代码。[查看 EX 商品目录](ex-info.md)。
 
@@ -45,4 +45,4 @@ fn query(client: &ExClient, id: ExInstrumentId) -> Result<()> {
 
 与 Python 对照时，日期范围接口的 `amount` 字段对应 Rust 的 `settlement()`。两个字段读取同一条原始记录末尾的浮点数，含义是结算价。普通分页 K 线接口的 Python `amount` 则对应 Rust 的 `amount_view()`，读取另一个原始槽位。
 
-[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.6/eltdx/ex/struct.ExClient.html#method.bars_range)
+[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.7/eltdx/ex/struct.ExClient.html#method.bars_range)

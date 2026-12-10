@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.6"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.7"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, TdxClient};
@@ -62,4 +62,4 @@ fn main() -> Result<()> {
 
 证券目录提供当前名称。历史查询不会用当前名称推定过去的风险警示状态。已知历史名称和上市交易天数时，可直接调用 `eltdx::price_limits::evaluate_with_context`，传入证券、日期、参考价、当日名称和上市交易天数。上市首日填写 `Some(1)`。
 
-[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.6/eltdx/helpers/struct.HelperService.html#method.daily_price_limits)
+[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.7/eltdx/helpers/struct.HelperService.html#method.daily_price_limits)

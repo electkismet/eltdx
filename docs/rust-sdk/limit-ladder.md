@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.6"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.7"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, TdxClient};
@@ -50,6 +50,6 @@ fn main() -> Result<()> {
 
 `with_stats`、`with_refresh_stats` 调整统计资源。`with_count(None)` 不单独限制结果条数。
 
-[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.6/eltdx/helpers/struct.HelperService.html#method.limit_ladder)
+[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.7/eltdx/helpers/struct.HelperService.html#method.limit_ladder)
 
 计算 A 股封单额与成交额之比时，HQ 快照未标明币种的成交额按协议人民币口径参与计算，结果元信息包含 `shortline.amount_unit` 诊断。明确标为其他币种的成交额继续保留原单位。
