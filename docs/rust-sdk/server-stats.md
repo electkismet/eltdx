@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.6"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.7"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, TdxClient};
@@ -43,7 +43,7 @@ fn main() -> Result<()> {
 
 
 
-[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.6/eltdx/services/struct.ResourceService.html#method.read_stats)
+[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.7/eltdx/services/struct.ResourceService.html#method.read_stats)
 
 
 完全相同的原始重复行会去重并记录告警，证券数据继续可用。相同市场和代码出现不同原始行时，该证券在对应统计表中的日期和指标保留为 `None`，并提供包含文件名和证券代码的诊断。其他证券以及另一张统计表的独立数据继续返回。依赖缺失字段计算的指标也保留为 `None`。
