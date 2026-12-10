@@ -135,14 +135,46 @@ def test_parse_stats_archive_rejects_missing_member() -> None:
         parse_tdx_stats_archive(buffer.getvalue())
 
 
-def test_parse_stats_archive_rejects_duplicate_security_keys() -> None:
-    payload = _stats_zip(
-        [_stat_line(), _stat_line()],
-        [_stat2_line()],
-    )
+@pytest.mark.parametrize("member", ["stat", "stat2"])
+def test_parse_stats_archive_deduplicates_identical_raw_rows(member, caplog) -> None:
+    stat, stat2 = _stat_line(), _stat2_line()
+    result = parse_tdx_stats_archive(_stats_zip(
+        [stat, stat] if member == "stat" else [stat],
+        [stat2, stat2] if member == "stat2" else [stat2],
+    ))
+    assert result.stat_count == result.stat2_count == 1
+    assert result.stats_date_coverage == 1.0
+    assert result.row(0, "000001")[0].beta_60d == 1.25
+    assert "duplicate" in caplog.text
 
-    with pytest.raises(ResourceFormatError, match="duplicate security keys"):
-        parse_tdx_stats_archive(payload)
+
+@pytest.mark.parametrize("member", ["stat", "stat2"])
+def test_parse_stats_archive_isolates_conflicting_raw_rows(member) -> None:
+    stat, stat2 = _stat_line(), _stat2_line()
+    original = stat if member == "stat" else stat2
+    columns = original.split("|")
+    columns[-1] = "different unused column"
+    changed = "|".join(columns)
+    bad_rows = [original, changed, original]
+    result = parse_tdx_stats_archive(_stats_zip(
+        bad_rows + [_stat_line(code="000002")] if member == "stat" else [stat, _stat_line(code="000002")],
+        bad_rows + [_stat2_line(code="000002")] if member == "stat2" else [stat2, _stat2_line(code="000002")],
+    ))
+    row, row2 = result.row(0, "000001")
+    bad = row if member == "stat" else row2
+    assert bad.diagnostic and "conflict" in bad.diagnostic
+    assert "0:000001" in bad.diagnostic
+    assert bad.stats_date is None
+    if member == "stat":
+        assert row.beta_60d is None and row.free_float_shares_10k is None
+        assert row2.amount_10k == 242501.84
+    else:
+        assert row2.amount_10k is None and row2.prev_open_amount_10k is None
+        assert row.beta_60d == 1.25
+    good, good2 = result.row(0, "000002")
+    assert good.beta_60d == 1.25 and good2.amount_10k == 242501.84
+    assert result.stat_count == result.stat2_count == 2
+    assert result.stats_date_coverage == 1.0
 
 
 def test_parse_stats_archive_rejects_invalid_zip() -> None:
@@ -202,3 +234,14 @@ def _stat2_line(*, code: str = "000001", market_id: int = 0) -> str:
     parts[14] = "6002.06"
     parts[15] = "4291.39"
     return "|".join(parts)
+
+
+def test_raw_duplicate_comparison_keeps_invalid_gbk_bytes() -> None:
+    buffer = BytesIO()
+    raw = _stat_line().encode("gbk")
+    with ZipFile(buffer, "w") as archive:
+        archive.writestr("tdxstat.cfg", raw + b"\n" + raw + b"\x80")
+        archive.writestr("tdxstat2.cfg", _stat2_line().encode("gbk"))
+    result = parse_tdx_stats_archive(buffer.getvalue())
+    assert result.row(0, "000001")[0].beta_60d is None
+    assert result.row(0, "000001")[0].diagnostic is not None

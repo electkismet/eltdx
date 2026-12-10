@@ -143,6 +143,7 @@ class DailyShareCapital:
     free_float_shares: float | None
     finance_updated_date: Any | None
     share_source: str
+    diagnostics: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,6 +519,7 @@ class HelperApi:
                     free_float_shares=free_float,
                     finance_updated_date=getattr(finance, "updated_date", None),
                     share_source="+".join(sources) or "missing",
+                    diagnostics=stats.diagnostics_for(market_id, full_code[2:]),
                 )
             )
         return DailyShareCapitalTable(codes=tuple(full_codes), rows=tuple(rows))

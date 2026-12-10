@@ -69,6 +69,7 @@ class ShortlineIndicator:
     float_market_value: float | None = None
     seal_amount: float | None = None
     seal_to_amount_ratio: float | None = None
+    diagnostics: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,8 +279,8 @@ def _validate_stats_resource_dates(
     target: date,
     previous: date,
 ) -> date:
-    stat_date, stat_coverage = _dominant_date_and_coverage(resource.stat.values())
-    stat2_date, stat2_coverage = _dominant_date_and_coverage(resource.stat2.values())
+    stat_date, stat_coverage = _dominant_date_and_coverage(resource.date_rows("stat"))
+    stat2_date, stat2_coverage = _dominant_date_and_coverage(resource.date_rows("stat2"))
     if stat_date is None or stat2_date is None:
         raise ResourceFormatError(
             "TDX statistics resource has no dominant date in tdxstat.cfg or tdxstat2.cfg"
@@ -341,6 +342,7 @@ def _build_indicator(
     code = full_code[2:]
     market_id = MARKET_TO_ID[exchange]
     stat_row, stat2_row = stats.row(market_id, code)
+    stat_conflict = stat_row is not None and stat_row.diagnostic is not None
     acceptable_dates = {
         context.target_trade_date.strftime("%Y%m%d"),
         context.previous_trade_date.strftime("%Y%m%d"),
@@ -374,13 +376,15 @@ def _build_indicator(
     count = getattr(stat_row, "limit_up_count_in_stat_days", None)
     stat_date = _row_stats_date(stat_row, stat2_row)
     if (
-        limit_status == "sealed"
+        not stat_conflict
+        and limit_status == "sealed"
         and stat_date == context.previous_trade_date
     ):
         days = (days or 0) + 1
         count = (count or 0) + 1
 
     return ShortlineIndicator(
+        diagnostics=stats.diagnostics_for(market_id, code),
         full_code=full_code,
         exchange=exchange,
         market_id=market_id,
@@ -419,7 +423,7 @@ def _build_indicator(
         ),
         seal_prev_ratio=_safe_ratio(locked_amount, prev_seal_amount),
         limit_board_text=_limit_board_text(days, count),
-        ladder_level=_ladder_level(
+        ladder_level=None if stat_conflict else _ladder_level(
             stat_row,
             stats_date=stat_date,
             target=context.target_trade_date,

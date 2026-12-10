@@ -368,6 +368,17 @@ stats = client.resources.read_stats()
 stat, stat2 = stats.row(0, "000001")
 ```
 
+完全相同的原始重复行会去重并记录告警，证券数据继续可用。相同市场和代码出现不同原始行时，该证券在对应统计表中的日期和指标保留为 `None`，并提供包含文件名和证券代码的诊断。其他证券以及另一张统计表的独立数据继续返回。依赖缺失字段计算的指标也保留为 `None`。
+
+原始行按字节比较，包含未使用的列和无法解码的字节。冲突行不参与主日期覆盖率计算。某张表全部冲突时，可用另一张表确认统计日期，两张表的指标仍各自取值。损坏的压缩包、缺失必要文件或无法确认有效统计日期仍会报错。
+
+```python
+for message in stats.diagnostics_for(0, "000001"):
+    print(message)
+# stat.diagnostic / stat2.diagnostic 查看对应表的冲突原因。
+# shortline_indicators 和 daily_share_capital 的每行 diagnostics 保留诊断。
+```
+
 该解析只针对已知的 `zhb.zip` 格式；其他服务器文件由 `download_file()` 返回原始 bytes。
 
 ## `client.bars`
