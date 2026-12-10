@@ -228,8 +228,10 @@ def test_native_wheels_smoke_before_upload_without_followup_matrix() -> None:
         assert block.index("--python-version 3.14") < block.index("- name: Upload wheel")
 
 
-def test_full_native_distribution_runs_on_main_push_only() -> None:
-    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    block = workflow.split("  native-dist:", maxsplit=1)[1]
+def test_full_native_distribution_only_runs_in_publish_workflow() -> None:
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    publish = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
 
-    assert "if: github.event_name == 'push'" in block
+    assert "uses: ./.github/workflows/native-wheels.yml" not in ci
+    assert "uses: ./.github/workflows/native-wheels.yml" in publish
+    assert "needs: preflight" in publish.split("  native-dist:", maxsplit=1)[1]

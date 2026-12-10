@@ -9,8 +9,23 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  preflight:
+    name: Resolve release dependencies before building
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.89.0 --profile minimal
+      - name: Check locked build dependencies
+        run: cargo +1.89.0 fetch --locked
+
   native-dist:
+    needs: preflight
     uses: ./.github/workflows/native-wheels.yml
 
   verify-release:

@@ -3,7 +3,17 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "src/eltdx/docs/**"
+      - "README.md"
+      - "CHANGELOG.md"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "src/eltdx/docs/**"
+      - "README.md"
+      - "CHANGELOG.md"
 
 permissions:
   contents: read
@@ -153,8 +163,3 @@ jobs:
       - run: python scripts/package/sync_docs.py --check
       - run: python -m mkdocs build --strict
       - run: python scripts/verification/check_pages_links.py site
-
-  native-dist:
-    name: Five wheels, sdist, and install smoke
-    if: github.event_name == 'push'
-    uses: ./.github/workflows/native-wheels.yml

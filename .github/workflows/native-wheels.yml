@@ -27,6 +27,7 @@ jobs:
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
         with:
           target: x86_64-pc-windows-msvc
+          sccache: true
           args: --release --locked --out dist
       - name: Install and smoke wheel on CPython 3.10
         run: >-
@@ -77,6 +78,7 @@ jobs:
         with:
           target: ${{ matrix.target }}
           manylinux: "2014"
+          sccache: true
           args: --release --locked --out dist
       - name: Install and smoke wheel on CPython 3.10
         run: >-
@@ -130,6 +132,7 @@ jobs:
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
         with:
           target: ${{ matrix.target }}
+          sccache: true
           args: --release --locked --out dist
       - name: Install and smoke wheel on CPython 3.10
         run: >-
