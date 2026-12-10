@@ -194,6 +194,7 @@ pub struct StatRow {
     pub(crate) limit_up_count: Option<u32>,
     pub(crate) limit_streak: Option<u32>,
     pub(crate) source_line: usize,
+    pub(crate) diagnostic: Option<String>,
     pub(crate) source_counts: [Option<String>; 4],
 }
 impl StatRow {
@@ -236,6 +237,9 @@ impl StatRow {
     pub const fn limit_streak(&self) -> Option<u32> {
         self.limit_streak
     }
+    pub fn diagnostic(&self) -> Option<&str> {
+        self.diagnostic.as_deref()
+    }
     pub const fn source_line(&self) -> usize {
         self.source_line
     }
@@ -263,6 +267,7 @@ pub struct Stat2Row {
     pub(crate) open_volume: Option<Quantity>,
     pub(crate) previous_open_volume: Option<Quantity>,
     pub(crate) source_line: usize,
+    pub(crate) diagnostic: Option<String>,
     pub(crate) source_values: [Option<f64>; 10],
 }
 impl Stat2Row {
@@ -310,6 +315,9 @@ impl Stat2Row {
     }
     pub const fn previous_open_volume(&self) -> Option<Quantity> {
         self.previous_open_volume
+    }
+    pub fn diagnostic(&self) -> Option<&str> {
+        self.diagnostic.as_deref()
     }
     pub const fn source_line(&self) -> usize {
         self.source_line

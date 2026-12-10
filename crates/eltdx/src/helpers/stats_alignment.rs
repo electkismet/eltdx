@@ -173,13 +173,37 @@ pub(super) fn validate_dates(
     previous: TradingDate,
     mut boundary: impl FnMut() -> Result<()>,
 ) -> Result<TradingDate> {
+    let stat_dates: Vec<_> = resource
+        .stat()
+        .iter()
+        .filter(|row| row.diagnostic().is_none())
+        .map(|row| row.stats_date())
+        .collect();
+    let stat2_dates: Vec<_> = resource
+        .stat2()
+        .iter()
+        .filter(|row| row.diagnostic().is_none())
+        .map(|row| row.stats_date())
+        .collect();
     let stat = main_date(
-        resource.stat().iter().map(|row| row.stats_date()),
+        (if stat_dates.is_empty() {
+            &stat2_dates
+        } else {
+            &stat_dates
+        })
+        .iter()
+        .copied(),
         "tdxstat.cfg",
         &mut boundary,
     )?;
     let stat2 = main_date(
-        resource.stat2().iter().map(|row| row.stats_date()),
+        (if stat2_dates.is_empty() {
+            &stat_dates
+        } else {
+            &stat2_dates
+        })
+        .iter()
+        .copied(),
         "tdxstat2.cfg",
         &mut boundary,
     )?;

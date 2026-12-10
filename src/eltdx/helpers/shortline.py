@@ -69,6 +69,7 @@ class ShortlineIndicator:
     float_market_value: float | None = None
     seal_amount: float | None = None
     seal_to_amount_ratio: float | None = None
+    diagnostics: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

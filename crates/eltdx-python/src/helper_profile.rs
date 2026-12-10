@@ -65,7 +65,7 @@ pub fn helper_daily_shares(
             .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("unknown market"))?;
         let pair = stats.call_method1(
             "row",
-            (market, code.get_item(PySlice::new(py, 2, isize::MAX, 1))?),
+            (&market, code.get_item(PySlice::new(py, 2, isize::MAX, 1))?),
         )?;
         let pair = builtins.getattr("tuple")?.call1((pair,))?;
         if pair.len()? != 2 {
@@ -98,6 +98,13 @@ pub fn helper_daily_shares(
             !free_float.is_none(py),
         );
         let kwargs = PyDict::new(py);
+        kwargs.set_item(
+            "diagnostics",
+            stats.call_method1(
+                "diagnostics_for",
+                (&market, code.get_item(PySlice::new(py, 2, isize::MAX, 1))?),
+            )?,
+        )?;
         kwargs.set_item("full_code", code)?;
         kwargs.set_item("trade_date", &stats_date)?;
         kwargs.set_item("total_shares", total)?;

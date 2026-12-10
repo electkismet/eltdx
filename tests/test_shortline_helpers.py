@@ -325,3 +325,75 @@ def _security() -> SecurityCode:
         board="main",
         board_reason="test",
     )
+
+
+@pytest.mark.parametrize("member", ["stat", "stat2"])
+def test_conflicting_stock_does_not_block_healthy_stock_or_other_source(member) -> None:
+    from test_resources import _stats_zip, _stat_line, _stat2_line
+    from eltdx.stats import parse_tdx_stats_archive
+
+    stat = _stat_line().replace("20260710", "20260611")
+    stat2 = _stat2_line().replace("20260710", "20260611")
+    original = stat if member == "stat" else stat2
+    changed = original + "|conflict"
+    resource = parse_tdx_stats_archive(_stats_zip(
+        [stat, changed, stat, stat.replace("000001", "000002")] if member == "stat" else [stat, stat.replace("000001", "000002")],
+        [stat2, changed, stat2, stat2.replace("000001", "000002")] if member == "stat2" else [stat2, stat2.replace("000001", "000002")],
+    ))
+    client = FakeClient(resources=FakeResources(resource), handshake=_handshake(10, 0))
+    rows = HelperApi(client).shortline_indicators(["sz000001", "sz000002"]).rows
+    bad, good = rows
+    assert len(rows) == 2
+    assert bad.diagnostics and "conflict" in bad.diagnostics[0]
+    assert good.diagnostics == ()
+    assert good.beta_60d == 1.25 and good.prev_amount == 2425018400.0
+    if member == "stat":
+        assert bad.beta_60d is None and bad.free_float_shares is None
+        assert bad.limit_board_text is None and bad.ladder_level is None
+        assert bad.prev_amount == 2425018400.0
+    else:
+        assert bad.beta_60d == 1.25 and bad.prev_amount is None
+        assert bad.open_prev_amount_ratio is None
+
+
+def test_daily_share_capital_reports_conflict_and_keeps_finance_and_good_stock() -> None:
+    from types import SimpleNamespace
+    stats = _stats("20260612")
+    first = next(iter(stats.stat.values()))
+    stats = replace(stats, stat={
+        first.key: replace(first, stats_date=None, beta_60d=None,
+            free_float_shares_10k=None, diagnostic="tdxstat.cfg: conflicting duplicate rows for 0:000001"),
+        (0, "000002"): replace(first, code="000002"),
+    })
+    client = FakeClient(resources=FakeResources(stats), handshake=_handshake(10, 0))
+    client.corporate = SimpleNamespace(finance_batch=lambda codes: SimpleNamespace(records=tuple(
+        SimpleNamespace(full_code=code, total_shares=3000000.0,
+            circulating_shares=2000000.0, updated_date=None) for code in codes)))
+    rows = HelperApi(client).daily_share_capital(["sz000001", "sz000002"]).rows
+    assert rows[0].free_float_shares is None
+    assert rows[0].total_shares == 3000000.0
+    assert rows[0].circulating_shares == 2000000.0
+    assert rows[0].diagnostics and "0:000001" in rows[0].diagnostics[0]
+    assert rows[1].free_float_shares == 1000000.0
+    assert rows[1].diagnostics == ()
+
+
+@pytest.mark.parametrize("member", ["stat", "stat2"])
+def test_wholly_conflicted_table_uses_other_table_date_without_copying_metrics(member) -> None:
+    from test_resources import _stats_zip, _stat_line, _stat2_line
+    from eltdx.stats import parse_tdx_stats_archive
+
+    stat = _stat_line().replace("20260710", "20260611")
+    stat2 = _stat2_line().replace("20260710", "20260611")
+    resource = parse_tdx_stats_archive(_stats_zip(
+        [stat, stat + "|different"] if member == "stat" else [stat],
+        [stat2, stat2 + "|different"] if member == "stat2" else [stat2],
+    ))
+    client = FakeClient(resources=FakeResources(resource), handshake=_handshake(10, 0))
+    row = HelperApi(client).shortline_indicators("sz000001").rows[0]
+    assert row.diagnostics
+    if member == "stat":
+        assert row.beta_60d is None and row.ladder_level is None
+        assert row.prev_amount == 2425018400.0
+    else:
+        assert row.beta_60d == 1.25 and row.prev_amount is None

@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.5"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.6"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, TdxClient, SecurityId};
@@ -44,6 +44,6 @@ fn main() -> Result<()> {
 
 用 `points()` 访问数据点。每个点对应服务器返回的一段时间。
 
-[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.5/eltdx/helpers/struct.HelperService.html#method.volume_comparison)
+[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.6/eltdx/helpers/struct.HelperService.html#method.volume_comparison)
 
 成交量对比中的 `previous`、`current` 分别表示上一交易日和当前交易日截至该分钟的累计成交量。`cumulative` 为两者之和。

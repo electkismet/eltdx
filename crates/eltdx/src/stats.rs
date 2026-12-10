@@ -5,7 +5,7 @@
 //! performs checked public units/identity/date projection; T18 alone applies
 //! same-main-date and coverage rules. No network, local extraction or clock reads.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use crate::archive::{decode_selected, ArchiveLimits};
 use crate::error::{Error, ErrorKind, Result};
@@ -48,6 +48,7 @@ pub(crate) struct SourceStatRow {
     pub limit_up_count_in_stat_days: Option<SourceInteger>,
     pub limit_up_streak_days: Option<SourceInteger>,
     pub source_line: usize,
+    pub diagnostic: Option<String>,
 }
 
 #[derive(Debug)]
@@ -65,6 +66,7 @@ pub(crate) struct SourceStat2Row {
     pub open_amount_10k: Option<f64>,
     pub prev_open_amount_10k: Option<f64>,
     pub source_line: usize,
+    pub diagnostic: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -72,6 +74,8 @@ pub(crate) enum StatsDiagnosticKind {
     LossyGbk,
     SkippedRow,
     UnknownIdentity,
+    IdenticalDuplicate,
+    ConflictingDuplicate,
 }
 
 #[derive(Debug)]
@@ -131,7 +135,7 @@ pub(crate) fn parse_stats_archive(
 fn parse_stats_members(
     members: Vec<crate::archive::ArchiveMember>,
     source_path: &str,
-    reject_duplicates: bool,
+    isolate_duplicates: bool,
     boundary: &mut impl FnMut() -> Result<()>,
 ) -> Result<ParsedStats> {
     let mut result = ParsedStats {
@@ -149,11 +153,8 @@ fn parse_stats_members(
         } else {
             "tdxstat2.cfg"
         };
-        let (text, lossy) = decode_gbk_ignore(&member.contents, boundary)?;
-        if lossy {
-            result.diagnostic(member_name, None, StatsDiagnosticKind::LossyGbk);
-        }
-        let mut identities = HashSet::new();
+        let mut reported_lossy = false;
+        let mut identities: HashMap<StatsKey, (usize, &[u8])> = HashMap::new();
         // A usable stat row needs 34 pipes, >=1 market digit and >=1 code
         // byte; stat2 needs 20 pipes plus those two bytes. This natural bound
         // comes only from the admitted source length, not an extra policy cap.
@@ -161,7 +162,12 @@ fn parse_stats_members(
         let mut row_count = 0_usize;
         let mut cursor = 0;
         let mut line_no = 0_usize;
-        while let Some(line) = next_line(&text, &mut cursor, boundary)? {
+        while let Some(raw_line) = next_source_line(&member.contents, &mut cursor, boundary)? {
+            let (line, lossy) = decode_gbk_ignore(raw_line, boundary)?;
+            if lossy && !reported_lossy {
+                result.diagnostic(member_name, None, StatsDiagnosticKind::LossyGbk);
+                reported_lossy = true;
+            }
             line_no = line_no
                 .checked_add(1)
                 .ok_or_else(|| limit("statistics line count"))?;
@@ -169,7 +175,7 @@ fn parse_stats_members(
             // Read only the columns the source parser uses, while checking the
             // minimum width. Never collect arbitrary delimiter counts into a Vec.
             let needed = if is_stat { 35 } else { 21 };
-            let (columns, count) = columns(line, needed, boundary)?;
+            let (columns, count) = columns(&line, needed, boundary)?;
             let key = if count == needed {
                 key(columns[0], columns[1], boundary)?
             } else {
@@ -181,10 +187,53 @@ fn parse_stats_members(
                 }
                 continue;
             };
-            if reject_duplicates && identities.contains(&key) {
-                return Err(malformed("duplicate statistics security identity")
-                    .with_context("member", member_name)
-                    .with_context("line", format!("{line_no}")));
+            if isolate_duplicates {
+                if let Some(&(index, original)) = identities.get(&key) {
+                    let same = original == raw_line;
+                    let reason = format!(
+                        "{member_name}: conflicting duplicate rows for {}:{}",
+                        key.market_id.decimal(),
+                        key.code
+                    );
+                    if !same {
+                        if is_stat {
+                            let row: &mut SourceStatRow = &mut result.stat[index];
+                            row.stats_date = None;
+                            row.beta_60d = None;
+                            row.pe_ttm = None;
+                            row.free_float_shares_10k = None;
+                            row.year_limit_up_days = None;
+                            row.limit_stat_days = None;
+                            row.limit_up_count_in_stat_days = None;
+                            row.limit_up_streak_days = None;
+                            row.diagnostic = Some(reason);
+                        } else {
+                            let row: &mut SourceStat2Row = &mut result.stat2[index];
+                            row.stats_date = None;
+                            row.amount_10k = None;
+                            row.seal_amount_10k = None;
+                            row.prev_amount_10k = None;
+                            row.prev_seal_amount_10k = None;
+                            row.prev2_amount_10k = None;
+                            row.prev2_seal_amount_10k = None;
+                            row.open_volume_hand = None;
+                            row.prev_open_volume_hand = None;
+                            row.open_amount_10k = None;
+                            row.prev_open_amount_10k = None;
+                            row.diagnostic = Some(reason);
+                        }
+                    }
+                    result.diagnostic(
+                        member_name,
+                        Some(line_no),
+                        if same {
+                            StatsDiagnosticKind::IdenticalDuplicate
+                        } else {
+                            StatsDiagnosticKind::ConflictingDuplicate
+                        },
+                    );
+                    continue;
+                }
             }
             row_count = row_count
                 .checked_add(1)
@@ -202,7 +251,17 @@ fn parse_stats_members(
             identities
                 .try_reserve(1)
                 .map_err(|_| limit("statistics identity allocation"))?;
-            identities.insert(key.clone());
+            identities.insert(
+                key.clone(),
+                (
+                    if is_stat {
+                        result.stat.len()
+                    } else {
+                        result.stat2.len()
+                    },
+                    raw_line,
+                ),
+            );
             if is_stat {
                 result
                     .stat
@@ -211,6 +270,7 @@ fn parse_stats_members(
                 result.stat.push(SourceStatRow {
                     key,
                     source_line: line_no,
+                    diagnostic: None,
                     stats_date: text_value(columns[4]),
                     beta_60d: float_value(columns[2], boundary)?,
                     pe_ttm: float_value(columns[3], boundary)?,
@@ -228,6 +288,7 @@ fn parse_stats_members(
                 result.stat2.push(SourceStat2Row {
                     key,
                     source_line: line_no,
+                    diagnostic: None,
                     stats_date: text_value(columns[2]),
                     amount_10k: float_value(columns[3], boundary)?,
                     seal_amount_10k: float_value(columns[4], boundary)?,
@@ -244,7 +305,7 @@ fn parse_stats_members(
             boundary()?;
         }
     }
-    if reject_duplicates && (result.stat.is_empty() || result.stat2.is_empty()) {
+    if isolate_duplicates && (result.stat.is_empty() || result.stat2.is_empty()) {
         return Err(malformed("statistics table has no usable rows"));
     }
     boundary()?;
@@ -369,43 +430,33 @@ fn source_trim(value: &str) -> &str {
         .trim_matches(|value: char| value.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&value))
 }
 
-fn next_line<'a>(
-    text: &'a str,
+fn next_source_line<'a>(
+    bytes: &'a [u8],
     cursor: &mut usize,
     boundary: &mut impl FnMut() -> Result<()>,
-) -> Result<Option<&'a str>> {
-    if *cursor >= text.len() {
+) -> Result<Option<&'a [u8]>> {
+    if *cursor >= bytes.len() {
         return Ok(None);
     }
     let start = *cursor;
-    let mut next_boundary = 0;
-    for (index, scalar) in text[start..].char_indices() {
-        if index >= next_boundary {
+    for index in start..bytes.len() {
+        if (index - start) % CPU_CHUNK == 0 {
             boundary()?;
-            next_boundary = index + CPU_CHUNK;
         }
         if matches!(
-            scalar,
-            '\n' | '\r'
-                | '\u{b}'
-                | '\u{c}'
-                | '\u{1c}'
-                | '\u{1d}'
-                | '\u{1e}'
-                | '\u{85}'
-                | '\u{2028}'
-                | '\u{2029}'
+            bytes[index],
+            b'\n' | b'\r' | 0x0b | 0x0c | 0x1c | 0x1d | 0x1e
         ) {
-            *cursor = start + index + scalar.len_utf8();
-            if scalar == '\r' && text.as_bytes().get(*cursor) == Some(&b'\n') {
+            *cursor = index + 1;
+            if bytes[index] == b'\r' && bytes.get(*cursor) == Some(&b'\n') {
                 *cursor += 1;
             }
-            return Ok(Some(&text[start..start + index]));
+            return Ok(Some(&bytes[start..index]));
         }
     }
-    *cursor = text.len();
+    *cursor = bytes.len();
     boundary()?;
-    Ok(Some(&text[start..]))
+    Ok(Some(&bytes[start..]))
 }
 
 fn text_value(value: &str) -> Option<String> {

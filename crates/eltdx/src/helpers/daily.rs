@@ -448,7 +448,19 @@ fn build_shares(
         "daily_shares.circulating",
         &mut meta,
     );
+    if let Some(reason) = stat.and_then(StatRow::diagnostic) {
+        meta = meta.with_diagnostic(Diagnostic::new(
+            "tdxstat.cfg",
+            "daily_shares.conflicting_duplicate",
+            EnrichmentStatus::Unavailable,
+            Some(ErrorKind::ResourceFormat),
+            Some(reason.to_owned()),
+        ));
+    }
     let free_float = stat.and_then(|row| {
+        if row.diagnostic().is_some() {
+            return None;
+        }
         if row.stats_date() != Some(target) && row.stats_date() != Some(previous) {
             meta = meta.clone().with_diagnostic(Diagnostic::new(
                 "tdxstat.cfg",
@@ -616,6 +628,7 @@ mod source_cases {
             limit_up_count: None,
             limit_streak: None,
             source_line: 17,
+            diagnostic: None,
             source_counts: [None, None, None, None],
         }
     }
@@ -682,7 +695,11 @@ mod source_cases {
             QuantityUnit::TenThousandShares
         );
         assert_eq!(row.finance_updated(), Some(date(13)));
-        for stat in [None, Some(stat(date(13), None))] {
+        let mut conflict = stat(date(13), None);
+        conflict.stats_date = None;
+        conflict.diagnostic =
+            Some("tdxstat.cfg: conflicting duplicate rows for 1:600000".to_owned());
+        for stat in [None, Some(stat(date(13), None)), Some(conflict)] {
             let row = build_shares(
                 finance.id().clone(),
                 date(16),
@@ -695,6 +712,16 @@ mod source_cases {
             assert!(row.free_float().is_none());
             assert!(row.circulating().is_some());
             assert_eq!(row.sources(), &["finance_snapshot"]);
+            if stat
+                .as_ref()
+                .is_some_and(|stat| stat.diagnostic().is_some())
+            {
+                assert!(row
+                    .meta()
+                    .diagnostics()
+                    .iter()
+                    .any(|item| item.stage() == "daily_shares.conflicting_duplicate"));
+            }
         }
     }
 

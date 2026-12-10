@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.5"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.6"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, TdxClient};
@@ -49,4 +49,4 @@ fn main() -> Result<()> {
 
 `snapshot().tail_raw()` 保留这条行情尾部的全部 56 个字节。以上字段默认保留，可以用来核对解析结果。整份响应的原始包由操作选项中的 `RawPolicy` 控制。
 
-[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.5/eltdx/services/struct.QuoteService.html#method.category)
+[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.6/eltdx/services/struct.QuoteService.html#method.category)

@@ -89,7 +89,11 @@ pub fn shortline_indicator(
     let mut days = get(&stat, "limit_stat_days")?;
     let mut count = get(&stat, "limit_up_count_in_stat_days")?;
     let stat_date = callback(&scope, "_row_stats_date")?.call1((&stat, &stat2))?;
-    if limit_status.eq("sealed")? && stat_date.eq(context.getattr("previous_trade_date")?)? {
+    if !stat.is_none()
+        && get(&stat, "diagnostic")?.is_none()
+        && limit_status.eq("sealed")?
+        && stat_date.eq(context.getattr("previous_trade_date")?)?
+    {
         if !days.is_truthy()? {
             days = 0_i32.into_pyobject(py)?.into_any();
         }
@@ -100,6 +104,10 @@ pub fn shortline_indicator(
         count = op.getattr("add")?.call1((count, 1))?;
     }
     let row = PyDict::new(py);
+    row.set_item(
+        "diagnostics",
+        stats.call_method1("diagnostics_for", (&market, &symbol))?,
+    )?;
     row.set_item("full_code", code)?;
     row.set_item("exchange", exchange)?;
     row.set_item("market_id", market)?;
@@ -175,7 +183,11 @@ pub fn shortline_indicator(
     kwargs.set_item("limit_status", limit_status)?;
     row.set_item(
         "ladder_level",
-        callback(&scope, "_ladder_level")?.call((stat,), Some(&kwargs))?,
+        if get(&stat, "diagnostic")?.is_none() {
+            callback(&scope, "_ladder_level")?.call((&stat,), Some(&kwargs))?
+        } else {
+            py.None().into_bound(py)
+        },
     )?;
     row.set_item("open_price", &open)?;
     row.set_item("pre_close", &pre_close)?;

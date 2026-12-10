@@ -95,6 +95,7 @@ pub(crate) fn project(
             limit_up_count: count(&row.limit_up_count_in_stat_days),
             limit_streak: count(&row.limit_up_streak_days),
             source_line: row.source_line,
+            diagnostic: row.diagnostic,
             source_counts,
         });
     }
@@ -162,6 +163,7 @@ pub(crate) fn project(
             open_volume: volume(row.open_volume_hand),
             previous_open_volume: volume(row.prev_open_volume_hand),
             source_line: row.source_line,
+            diagnostic: row.diagnostic,
             source_values,
         });
     }

@@ -665,6 +665,20 @@ fn build_indicator(
     mut boundary: impl FnMut() -> Result<()>,
 ) -> Result<ShortlineIndicator> {
     boundary()?;
+    for reason in [
+        stat.and_then(StatRow::diagnostic),
+        stat2.and_then(Stat2Row::diagnostic),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        meta = meta.with_diagnostic(state(
+            "stats",
+            "shortline.conflicting_duplicate",
+            EnrichmentStatus::Unavailable,
+            Some(reason.to_owned()),
+        ));
+    }
     let snapshot = quote.snapshot();
     let id = snapshot.id().clone();
     let aligned = align_stat2(stat2, target, previous);
@@ -1156,6 +1170,7 @@ mod source_cases {
             limit_up_count: Some(2),
             limit_streak: Some(2),
             source_line: 1,
+            diagnostic: None,
             source_counts: [None, None, None, None],
         }
     }
@@ -1177,6 +1192,7 @@ mod source_cases {
             open_volume: Some(lots(4.0)),
             previous_open_volume: Some(lots(3.0)),
             source_line: 1,
+            diagnostic: None,
             source_values: [None; 10],
         }
     }
@@ -1384,6 +1400,76 @@ mod source_cases {
             .diagnostics()
             .iter()
             .any(|item| item.stage() == "shortline.amount_unit"));
+    }
+
+    #[test]
+    fn conflicting_stat_keeps_independent_stat2_and_quote_metrics() {
+        let mut bad = stat(13);
+        bad.stats_date = None;
+        bad.beta_60d = None;
+        bad.free_float_shares = None;
+        bad.diagnostic = Some("tdxstat.cfg: conflicting duplicate rows for 1:600000".to_owned());
+        let row = build_indicator(
+            quote(11.0, 11.0, 11.0, 2.0, QuantityUnit::Lots),
+            Some(&bad),
+            Some(&stat2(13)),
+            None,
+            None,
+            None,
+            date(16),
+            date(13),
+            None,
+            None,
+            ResultMeta::default(),
+            || Ok(()),
+        )
+        .unwrap();
+        assert!(row.beta_60d().is_none());
+        assert!(row.ladder_level().is_none());
+        assert!(row.previous_amount().is_some());
+        assert!(row
+            .meta()
+            .diagnostics()
+            .iter()
+            .any(|item| item.stage() == "shortline.conflicting_duplicate"));
+    }
+
+    #[test]
+    fn date_validation_uses_healthy_table_when_other_table_is_wholly_conflicted() {
+        let mut resource = crate::types::StatsResource {
+            stat: vec![stat(13)],
+            stat2: vec![stat2(13)],
+            source_path: "zhb.zip".to_owned(),
+            meta: ResultMeta::default(),
+        };
+        resource.stat[0].stats_date = None;
+        resource.stat[0].diagnostic = Some("conflict".to_owned());
+        assert_eq!(
+            crate::helpers::stats_alignment::validate_dates(&resource, date(16), date(13), || Ok(
+                ()
+            ))
+            .unwrap(),
+            date(13)
+        );
+        resource.stat[0] = stat(13);
+        resource.stat2[0].stats_date = None;
+        resource.stat2[0].diagnostic = Some("conflict".to_owned());
+        assert_eq!(
+            crate::helpers::stats_alignment::validate_dates(&resource, date(16), date(13), || Ok(
+                ()
+            ))
+            .unwrap(),
+            date(13)
+        );
+        resource.stat[0].stats_date = None;
+        resource.stat[0].diagnostic = Some("conflict".to_owned());
+        assert!(crate::helpers::stats_alignment::validate_dates(
+            &resource,
+            date(16),
+            date(13),
+            || Ok(())
+        )
+        .is_err());
     }
 
     #[test]

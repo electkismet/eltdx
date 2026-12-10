@@ -78,6 +78,11 @@ fn public_stats_service_downloads_decodes_and_projects_both_source_tables() {
         TradingDate,
     };
     let stat = stat_line();
+    let stat = format!(
+        "{stat}\n{stat}\n{}\n{}|conflict",
+        stat.replace("000001", "000002"),
+        stat.replace("000001", "000002")
+    );
     let stat2 = stat2_line();
     let payload = archive(
         &[
@@ -113,6 +118,11 @@ fn public_stats_service_downloads_decodes_and_projects_both_source_tables() {
     let id = SecurityId::new(eltdx::HqMarket::Shenzhen, "000001").unwrap();
     let stat = value.stat_for(&id).unwrap();
     let stat2 = value.stat2_for(&id).unwrap();
+    let conflict_id = SecurityId::new(eltdx::HqMarket::Shenzhen, "000002").unwrap();
+    let conflict = value.stat_for(&conflict_id).unwrap();
+    assert!(conflict.beta_60d().is_none());
+    assert!(conflict.diagnostic().unwrap().contains("0:000002"));
+    assert_eq!(value.stat().len(), 2);
     assert_eq!(value.source_path(), "tdx://zhb.zip");
     assert_eq!(
         stat.stats_date(),
@@ -321,10 +331,9 @@ fn stored_and_deflated_stats_preserve_source_dates_columns_and_native_units() {
 }
 
 #[test]
-fn missing_duplicate_empty_and_duplicate_identity_tables_are_rejected() {
+fn missing_duplicate_files_and_empty_tables_are_rejected() {
     let stat = stat_line();
     let stat2 = stat2_line();
-    let doubled = format!("{stat}\n{stat}");
     for entries in [
         vec![("tdxstat.cfg", stat.as_bytes())],
         vec![
@@ -334,10 +343,6 @@ fn missing_duplicate_empty_and_duplicate_identity_tables_are_rejected() {
         ],
         vec![
             ("tdxstat.cfg", b"short".as_slice()),
-            ("tdxstat2.cfg", stat2.as_bytes()),
-        ],
-        vec![
-            ("tdxstat.cfg", doubled.as_bytes()),
             ("tdxstat2.cfg", stat2.as_bytes()),
         ],
     ] {
@@ -795,4 +800,65 @@ fn capped_diagnostics_preserve_exact_omitted_count() {
     assert_eq!(parsed.diagnostics.len(), 128);
     assert_eq!(parsed.omitted_diagnostics, 2);
     assert_eq!(parsed.stat[0].source_line, 131);
+}
+
+#[test]
+fn duplicate_raw_rows_are_deduplicated_and_conflicts_are_stock_local() {
+    let stat = stat_line();
+    let stat2 = stat2_line();
+    let duplicate = format!("{stat}\r\n{stat}");
+    let parsed = parse(&archive(
+        &[
+            ("tdxstat.cfg", duplicate.as_bytes()),
+            ("tdxstat2.cfg", stat2.as_bytes()),
+        ],
+        CompressionMethod::Stored,
+    ))
+    .unwrap();
+    assert_eq!(parsed.stat.len(), 1);
+    assert_eq!(parsed.stat[0].beta_60d, Some(1.25));
+    assert!(!parsed.diagnostics.is_empty());
+
+    // Unused columns and invalid GBK bytes must still make raw rows conflict.
+    let mut changed = stat.clone().into_bytes();
+    changed.push(0x80);
+    let mut conflict = format!("{stat}\n").into_bytes();
+    conflict.extend_from_slice(&changed);
+    conflict
+        .extend_from_slice(format!("\n{stat}\n{}", stat.replace("000001", "000002")).as_bytes());
+    let parsed = parse(&archive(
+        &[
+            ("tdxstat.cfg", &conflict),
+            ("tdxstat2.cfg", stat2.as_bytes()),
+        ],
+        CompressionMethod::Stored,
+    ))
+    .unwrap();
+    assert_eq!(parsed.stat.len(), 2);
+    assert!(parsed.stat[0].beta_60d.is_none());
+    assert!(parsed.stat[0].stats_date.is_none());
+    assert_eq!(parsed.stat[1].beta_60d, Some(1.25));
+    assert_eq!(parsed.stat2[0].amount_10k, Some(242501.84));
+
+    let conflict2 = format!(
+        "{stat2}\n{stat2}|different\n{stat2}\n{}",
+        stat2.replace("000001", "000002")
+    );
+    let parsed = parse(&archive(
+        &[
+            ("tdxstat.cfg", stat.as_bytes()),
+            ("tdxstat2.cfg", conflict2.as_bytes()),
+        ],
+        CompressionMethod::Stored,
+    ))
+    .unwrap();
+    assert_eq!(parsed.stat2.len(), 2);
+    assert!(parsed.stat2[0].amount_10k.is_none());
+    assert!(parsed.stat2[0]
+        .diagnostic
+        .as_ref()
+        .unwrap()
+        .contains("tdxstat2.cfg"));
+    assert_eq!(parsed.stat2[1].amount_10k, Some(242501.84));
+    assert_eq!(parsed.stat[0].beta_60d, Some(1.25));
 }

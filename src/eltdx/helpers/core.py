@@ -143,6 +143,7 @@ class DailyShareCapital:
     free_float_shares: float | None
     finance_updated_date: Any | None
     share_source: str
+    diagnostics: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

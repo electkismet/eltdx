@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from collections import Counter
+import logging
+import re
 from collections.abc import Iterable
+from dataclasses import fields, replace
 from io import BytesIO
 from math import isfinite
 from typing import TypeVar
@@ -46,8 +48,8 @@ def parse_tdx_stats_archive(payload: bytes, *, source_path: str = "zhb.zip") -> 
         raise ResourceFormatError(
             "TDX stats resource contains no usable rows in tdxstat.cfg or tdxstat2.cfg"
         )
-    _require_unique_keys(stat_rows, member="tdxstat.cfg")
-    _require_unique_keys(stat2_rows, member="tdxstat2.cfg")
+    stat_rows = _isolate_duplicate_rows(stat_rows, stat_payload, member="tdxstat.cfg", width=35)
+    stat2_rows = _isolate_duplicate_rows(stat2_rows, stat2_payload, member="tdxstat2.cfg", width=21)
     return TdxStatsResource(
         stat={row.key: row for row in stat_rows},
         stat2={row.key: row for row in stat2_rows},
@@ -155,14 +157,49 @@ def _parse_stat2_rows(lines: Iterable[str]) -> Iterable[TdxStat2Row]:
         )
 
 
-def _require_unique_keys(rows: list[RowT], *, member: str) -> None:
-    counts = Counter(row.key for row in rows)
-    duplicates = [key for key, count in counts.items() if count > 1]
+def _isolate_duplicate_rows(
+    rows: list[RowT], payload: bytes, *, member: str, width: int,
+) -> list[RowT]:
+    originals: dict[tuple[int, str], bytes] = {}
+    conflicts: set[tuple[int, str]] = set()
+    duplicates: set[tuple[int, str]] = set()
+    for raw in re.split(rb"\r\n|[\n\r\v\f\x1c-\x1e]", payload):
+        for line in _decode_lines(raw):
+            parts = line.split("|")
+            if len(parts) < width:
+                continue
+            market = _int_value(parts[0])
+            code = parts[1].strip()
+            if market is None or not code:
+                continue
+            key = market, code
+            if key in originals:
+                duplicates.add(key)
+                if originals[key] != raw:
+                    conflicts.add(key)
+            else:
+                originals[key] = raw
+    unique: dict[tuple[int, str], RowT] = {}
+    for row in rows:
+        if row.key in unique:
+            continue
+        if row.key in conflicts:
+            reason = f"{member}: conflicting duplicate rows for {row.market_id}:{row.code}"
+            missing = {
+                field.name: None
+                for field in fields(row)
+                if field.name not in {"market_id", "code", "diagnostic"}
+            }
+            row = replace(row, **missing, diagnostic=reason)
+        unique[row.key] = row
     if duplicates:
-        sample = ", ".join(f"{market_id}:{code}" for market_id, code in duplicates[:5])
-        raise ResourceFormatError(
-            f"TDX stats resource {member} contains duplicate security keys: {sample}"
+        sample = ", ".join(f"{market}:{code}" for market, code in sorted(duplicates)[:5])
+        logging.getLogger(__name__).warning(
+            "%s: duplicate securities=%d, conflicts=%d, sample=%s; "
+            "identical rows deduplicated, conflicting rows unavailable",
+            member, len(duplicates), len(conflicts), sample,
         )
+    return list(unique.values())
 
 
 def _text_value(value: str) -> str | None:

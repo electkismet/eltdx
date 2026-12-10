@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.5"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.6"`。
 
 ```rust
 use eltdx::{CodeQuery, HqMarket, OperationOptions, Result, TdxClient};
@@ -59,7 +59,7 @@ let indices = client.codes().all_indices(&scan, &options)?;
 
 每条 `Security` 用 `id()`、`name()`、`multiple()`、`decimal()`、`previous_close()` 和 `volume_ratio_base()` 读取证券标识、名称、交易单位、价格小数位、前收盘价和量比基数。核对 Python 的原始字段时，使用同名的 `previous_close_raw()`、`unknown0_raw()` 和 `unknown3_raw()`。它们各返回 4 个原始字节，默认保留。`all` 和返回 `Security` 的筛选接口也保留这些字段。
 
-[查看所有方法和类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.5/eltdx/services/struct.CodeService.html)
+[查看所有方法和类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.6/eltdx/services/struct.CodeService.html)
 
 ## 出错与关闭
 
