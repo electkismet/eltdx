@@ -15,145 +15,35 @@ env:
   PYO3_USE_ABI3_FORWARD_COMPATIBILITY: "1"
 
 jobs:
-  wheel-windows:
-    name: Windows x86_64 ABI3
-    runs-on: windows-2025
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.10"
-      - name: Build wheel
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
-        with:
-          target: x86_64-pc-windows-msvc
-          args: --release --locked --out dist
-      - name: Install and smoke wheel on CPython 3.10
-        run: >-
-          python scripts/verification/verify_wheel_matrix.py
-          --artifact-dir dist
-          --platform windows-x86_64
-          --python-version 3.10
-          --single-wheel
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-      - name: Install and smoke wheel on CPython 3.14
-        run: >-
-          python scripts/verification/verify_wheel_matrix.py
-          --artifact-dir dist
-          --platform windows-x86_64
-          --python-version 3.14
-          --single-wheel
-      - name: Upload wheel
-        uses: actions/upload-artifact@v7
-        with:
-          name: wheel-windows-x86_64
-          path: dist/*.whl
-          if-no-files-found: error
-
-  wheel-linux:
-    name: Linux ${{ matrix.arch }} manylinux2014 ABI3
+  wheels:
+    name: ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: x86_64
+          - platform: windows-x86_64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - platform: linux-x86_64
             runner: ubuntu-24.04
             target: x86_64
-            platform: linux-x86_64
-          - arch: aarch64
+          - platform: linux-aarch64
             runner: ubuntu-24.04-arm
             target: aarch64
-            platform: linux-aarch64
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.10"
-      - name: Build wheel
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
-        with:
-          target: ${{ matrix.target }}
-          manylinux: "2014"
-          args: --release --locked --out dist
-      - name: Install and smoke wheel on CPython 3.10
-        run: >-
-          python scripts/verification/verify_wheel_matrix.py
-          --artifact-dir dist
-          --platform ${{ matrix.platform }}
-          --python-version 3.10
-          --single-wheel
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-      - name: Install and smoke wheel on CPython 3.14
-        run: >-
-          python scripts/verification/verify_wheel_matrix.py
-          --artifact-dir dist
-          --platform ${{ matrix.platform }}
-          --python-version 3.14
-          --single-wheel
-      - name: Upload wheel
-        uses: actions/upload-artifact@v7
-        with:
-          name: wheel-linux-${{ matrix.arch }}
-          path: dist/*.whl
-          if-no-files-found: error
-
-  wheel-macos:
-    name: macOS ${{ matrix.arch }} ABI3
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
+          - platform: macos-x86_64
             runner: macos-15-intel
             target: x86_64-apple-darwin
             deployment-target: "10.12"
-            platform: macos-x86_64
-          - arch: arm64
+          - platform: macos-arm64
             runner: macos-15
             target: aarch64-apple-darwin
             deployment-target: "11.0"
-            platform: macos-arm64
-    runs-on: ${{ matrix.runner }}
-    env:
-      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.deployment-target }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.10"
-      - name: Build wheel
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
-        with:
-          target: ${{ matrix.target }}
-          args: --release --locked --out dist
-      - name: Install and smoke wheel on CPython 3.10
-        run: >-
-          python scripts/verification/verify_wheel_matrix.py
-          --artifact-dir dist
-          --platform ${{ matrix.platform }}
-          --python-version 3.10
-          --single-wheel
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
-      - name: Install and smoke wheel on CPython 3.14
-        run: >-
-          python scripts/verification/verify_wheel_matrix.py
-          --artifact-dir dist
-          --platform ${{ matrix.platform }}
-          --python-version 3.14
-          --single-wheel
-      - name: Upload wheel
-        uses: actions/upload-artifact@v7
-        with:
-          name: wheel-macos-${{ matrix.arch }}
-          path: dist/*.whl
-          if-no-files-found: error
+    uses: ./.github/workflows/wheel-platform.yml
+    with:
+      platform: ${{ matrix.platform }}
+      runner: ${{ matrix.runner }}
+      target: ${{ matrix.target }}
+      deployment-target: ${{ matrix.deployment-target || '' }}
 
   sdist:
     name: Source distribution
@@ -174,82 +64,9 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
-  installed-linux:
-    name: Clean Python ${{ matrix.python }} wheel consumer (${{ matrix.arch }})
-    needs: wheel-linux
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ['3.10', '3.14']
-        include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-        arch: [x86_64, aarch64]
-    runs-on: ${{ matrix.runner }}
-    container: python:${{ matrix.python }}-slim-bookworm
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: wheel-linux-${{ matrix.arch }}
-          path: wheelhouse
-      - name: Install only the binary wheel and call public APIs outside checkout
-        run: >-
-          python scripts/verification/consume_python_wheel.py
-          --implementation-complete --require-no-toolchain-image
-          --wheelhouse wheelhouse --output artifacts/wheel-consumer
-          --candidate "${{ github.sha }}"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: installed-linux-${{ matrix.arch }}-${{ matrix.python }}
-          path: artifacts/wheel-consumer
-          if-no-files-found: error
-
-  installed-desktop:
-    name: Installed Python ${{ matrix.python }} consumer (${{ matrix.platform }})
-    needs: [wheel-windows, wheel-macos]
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ['3.10', '3.14']
-        platform: [windows-x86_64, macos-x86_64, macos-arm64]
-        include:
-          - platform: windows-x86_64
-            runner: windows-2025
-          - platform: macos-x86_64
-            runner: macos-15-intel
-          - platform: macos-arm64
-            runner: macos-15
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: wheel-${{ matrix.platform }}
-          path: wheelhouse
-      - name: Consume with no build tool available to the process
-        run: >-
-          python scripts/verification/consume_python_wheel.py
-          --implementation-complete --wheelhouse wheelhouse
-          --output artifacts/wheel-consumer --candidate "${{ github.sha }}"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: installed-${{ matrix.platform }}-${{ matrix.python }}
-          path: artifacts/wheel-consumer
-          if-no-files-found: error
-
   aggregate:
     name: Aggregate exact 5+1 artifacts
-    needs: [wheel-windows, wheel-linux, wheel-macos, sdist, installed-linux, installed-desktop]
+    needs: [wheels, sdist]
     runs-on: ubuntu-24.04
     outputs:
       artifact-name: release-dist

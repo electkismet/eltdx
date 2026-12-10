@@ -14,10 +14,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    name: Resolve release dependencies before building
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.89.0 --profile minimal
+      - name: Check locked build dependencies
+        run: cargo +1.89.0 fetch --locked
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Check fresh Rust dependency resolution
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import tempfile
+
+          with tempfile.TemporaryDirectory() as directory:
+              workspace = Path(directory)
+              shutil.copyfile("Cargo.toml", workspace / "Cargo.toml")
+              shutil.copytree(".cargo", workspace / ".cargo")
+              shutil.copytree("crates", workspace / "crates",
+                              ignore=shutil.ignore_patterns("target", "__pycache__", "Cargo.lock"))
+              subprocess.run(["cargo", "+1.89.0", "generate-lockfile"],
+                             cwd=workspace, check=True, timeout=300)
+          PY
+
   native-dist:
+    needs: preflight
     uses: ./.github/workflows/native-wheels.yml
 
   rust-dist:
+    needs: preflight
     name: Verify Rust crate archives with an independent consumer
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -27,6 +60,9 @@ jobs:
         with:
           python-version: "3.14"
       - run: rustup toolchain install 1.89.0 --profile minimal
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a
+        with:
+          cache-targets: false
       - run: >-
           python scripts/verification/rust_sdk_packages.py archives
           --implementation-complete --output artifacts/release-rust

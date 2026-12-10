@@ -209,27 +209,25 @@ def test_single_wheel_verifier_rejects_platform_mismatch(tmp_path: Path) -> None
         )
 
 
-def test_native_wheels_smoke_before_upload_without_followup_matrix() -> None:
+def test_native_wheels_consume_each_platform_after_its_own_build() -> None:
     workflow = (ROOT / ".github/workflows/native-wheels.yml").read_text(encoding="utf-8")
+    platform = (ROOT / ".github/workflows/wheel-platform.yml").read_text(encoding="utf-8")
 
-    assert "  wheel-smoke:" not in workflow
-    assert workflow.count("--single-wheel") == 6
-    for job, next_job in (
-        ("wheel-windows", "wheel-linux"),
-        ("wheel-linux", "wheel-macos"),
-        ("wheel-macos", "sdist"),
-    ):
-        block = workflow.split(f"  {job}:", maxsplit=1)[1].split(
-            f"  {next_job}:", maxsplit=1
-        )[0]
-        assert block.count("--python-version 3.10") == 1
-        assert block.count("--python-version 3.14") == 1
-        assert block.index("--python-version 3.10") < block.index("--python-version 3.14")
-        assert block.index("--python-version 3.14") < block.index("- name: Upload wheel")
+    assert workflow.count("- platform:") == 5
+    assert "uses: ./.github/workflows/wheel-platform.yml" in workflow
+    assert "needs: [wheels, sdist]" in workflow
+    assert platform.count("needs: build") == 2
+    assert platform.count("--single-wheel") == 1
+    assert platform.index("--single-wheel") < platform.index("- name: Upload wheel")
+    assert platform.count("python: ['3.10', '3.14']") == 2
+    assert "--require-no-toolchain-image" in platform
+    assert "sccache: true" in platform
 
 
-def test_full_native_distribution_runs_on_main_push_only() -> None:
-    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    block = workflow.split("  native-dist:", maxsplit=1)[1]
+def test_full_native_distribution_only_runs_in_publish_workflow() -> None:
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    publish = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
 
-    assert "if: github.event_name == 'push'" in block
+    assert "uses: ./.github/workflows/native-wheels.yml" not in ci
+    assert "uses: ./.github/workflows/native-wheels.yml" in publish
+    assert "needs: preflight" in publish.split("  native-dist:", maxsplit=1)[1]

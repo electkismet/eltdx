@@ -1,0 +1,112 @@
+name: Build and consume one platform wheel
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        required: true
+        type: string
+      runner:
+        required: true
+        type: string
+      target:
+        required: true
+        type: string
+      deployment-target:
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  PYO3_USE_ABI3_FORWARD_COMPATIBILITY: "1"
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ inputs.deployment-target }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - name: Build wheel with compiler cache
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b
+        with:
+          target: ${{ inputs.target }}
+          manylinux: ${{ startsWith(inputs.platform, 'linux-') && '2014' || 'auto' }}
+          sccache: true
+          args: --release --locked --out dist
+      - name: Check optional integrations and console scripts
+        run: >-
+          python scripts/verification/verify_wheel_matrix.py
+          --artifact-dir dist --platform ${{ inputs.platform }}
+          --python-version 3.10 --single-wheel
+      - name: Upload wheel
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheel-${{ inputs.platform }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  installed-linux:
+    if: startsWith(inputs.platform, 'linux-')
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.14']
+    runs-on: ${{ inputs.runner }}
+    container: python:${{ matrix.python }}-slim-bookworm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: wheel-${{ inputs.platform }}
+          path: wheelhouse
+      - name: Consume binary wheel in an image without a build toolchain
+        run: >-
+          python scripts/verification/consume_python_wheel.py
+          --implementation-complete --require-no-toolchain-image
+          --wheelhouse wheelhouse --output artifacts/wheel-consumer
+          --candidate "${{ github.sha }}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: installed-${{ inputs.platform }}-${{ matrix.python }}
+          path: artifacts/wheel-consumer
+          if-no-files-found: error
+
+  installed-desktop:
+    if: ${{ !startsWith(inputs.platform, 'linux-') }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.14']
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: wheel-${{ inputs.platform }}
+          path: wheelhouse
+      - name: Consume binary wheel with build tools hidden from the process
+        run: >-
+          python scripts/verification/consume_python_wheel.py
+          --implementation-complete --wheelhouse wheelhouse
+          --output artifacts/wheel-consumer --candidate "${{ github.sha }}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: installed-${{ inputs.platform }}-${{ matrix.python }}
+          path: artifacts/wheel-consumer
+          if-no-files-found: error
