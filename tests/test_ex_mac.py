@@ -211,3 +211,57 @@ def test_from_best_host_probes_with_mac_ex_mode_and_login(
     assert calls[0]["mac_ex_mode"] is True
     assert calls[0]["factory"] is MacExLoginCmd
     assert client._host == "best.example"
+
+
+from eltdx.ex.mac_commands import Adjust
+
+
+def test_mac_ex_goods_kline_batch_empty() -> None:
+    client = MacExClient(host='127.0.0.1')
+    assert client.goods_kline_batch([]) == {}
+
+
+def test_mac_ex_goods_kline_batch_single_worker_reuses_self(monkeypatch) -> None:
+    client = MacExClient(host='127.0.0.1')
+    calls = []
+
+    def fake_kline(market, code, period=Period.DAILY, start=0, count=800, adjust=Adjust.NONE):
+        calls.append((market, code, period, start, count, adjust))
+        return []
+
+    monkeypatch.setattr(client, 'goods_kline', fake_kline)
+    res = client.goods_kline_batch([(30, 'RBL8'), (47, 'IML8')], max_workers=1, count=50)
+    assert list(res.keys()) == [(30, 'RBL8'), (47, 'IML8')]
+    assert calls == [
+        (30, 'RBL8', Period.DAILY, 0, 50, Adjust.NONE),
+        (47, 'IML8', Period.DAILY, 0, 50, Adjust.NONE),
+    ]
+
+
+def test_mac_ex_goods_kline_batch_concurrent_round_robin() -> None:
+    seen_hosts = []
+
+    class FakeWorker(MacExClient):
+        def __init__(self, host=None, port=7727, timeout=15.0, *, hosts=None):
+            super().__init__(host=host, port=port, timeout=timeout, hosts=hosts)
+            seen_hosts.append(host)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def goods_kline(self, market, code, period=Period.DAILY, start=0, count=800, adjust=Adjust.NONE):
+            return [f'{market}:{code}:{count}']
+
+    client = FakeWorker(host='h1', hosts=['h1', 'h2'])
+    res = client.goods_kline_batch(
+        [(30, 'RBL8'), (30, 'AUL8'), (29, 'ML8'), (47, 'IML8')],
+        count=120,
+        max_workers=2,
+    )
+    assert list(res.keys()) == [(30, 'RBL8'), (30, 'AUL8'), (29, 'ML8'), (47, 'IML8')]
+    assert res[(30, 'RBL8')] == ['30:RBL8:120']
+    assert res[(47, 'IML8')] == ['47:IML8:120']
+    assert set(seen_hosts[1:]) == {'h1', 'h2'}
