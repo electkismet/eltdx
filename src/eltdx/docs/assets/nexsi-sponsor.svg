@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="118" viewBox="0 0 860 118" role="img" aria-labelledby="title desc">
+  <title id="title">Nexsi 赞助 eltdx token</title>
+  <desc id="desc">本项目所有token均由Nexsi赞助。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f7fbff"/>
+      <stop offset=".45" stop-color="#eef6ff"/>
+      <stop offset="1" stop-color="#f5efff"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-30%" width="120%" height="160%">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#1e293b" flood-opacity=".12"/>
+    </filter>
+  </defs>
+  <rect x="8" y="8" width="844" height="102" rx="18" fill="url(#bg)" stroke="#cfe0f5" filter="url(#shadow)"/>
+  <rect x="35" y="30" width="58" height="58" rx="12" fill="#ffffff" stroke="#d7e4f5"/>
+  <svg x="38" y="33" width="52" height="52" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none"><defs><linearGradient id="o" x1="7" y1="86" x2="94" y2="24" gradientUnits="userSpaceOnUse"><stop stop-color="#68D9F4"/><stop offset=".48" stop-color="#8E8CFF"/><stop offset="1" stop-color="#DFADFF"/></linearGradient><linearGradient id="n" x1="32" y1="18" x2="69" y2="87" gradientUnits="userSpaceOnUse"><stop stop-color="#fff"/><stop offset="1" stop-color="#CBD2EF"/></linearGradient></defs><ellipse cx="50" cy="56" rx="43" ry="15" transform="rotate(-25 50 56)" stroke="url(#o)" stroke-width="4.5" opacity=".52"/><path d="M22 82V18h15l26 43V18h15v64H63L37 39v43z" fill="url(#n)"/><path d="M11.03 74.17C14.53 81.68 34.81 79.64 56.34 69.59S92.47 45.85 88.97 38.33" stroke="url(#o)" stroke-width="4.5" stroke-linecap="round"/></svg>
+  <text x="106" y="45" fill="#0f172a" font-family="Inter, Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="18" font-weight="800" letter-spacing=".5">
+    token 赞助方
+  </text>
+  <text x="106" y="75" fill="#111827" font-family="Inter, Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="31" font-weight="900">
+    Nexsi
+  </text>
+  <text x="244" y="75" fill="#2563eb" font-family="Inter, Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="18" font-weight="750">
+    nexsi.uk
+  </text>
+  <rect x="560" y="31" width="242" height="56" rx="14" fill="#ffffff" stroke="#d7e4f5"/>
+  <text x="582" y="55" fill="#334155" font-family="Inter, Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="15" font-weight="750">
+    本项目所有token
+  </text>
+  <text x="582" y="77" fill="#0f172a" font-family="Inter, Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="17" font-weight="900">
+    均由 Nexsi 赞助
+  </text>
+</svg>

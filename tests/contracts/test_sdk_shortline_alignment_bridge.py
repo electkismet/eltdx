@@ -40,6 +40,7 @@ def test_dominant_date_materializes_before_reading_and_keeps_double_property_acc
 def test_stats_date_error_precedence_and_exact_coverage_message():
     values = lambda value, n=20: {i: SimpleNamespace(stats_date=value) for i in range(n)}
     resource = SimpleNamespace(stat={}, stat2=values("20240603"))
+    resource.date_rows = lambda member: getattr(resource, member).values()
     with pytest.raises(ResourceFormatError, match="has no dominant date"):
         shortline._validate_stats_resource_dates(resource, target=DAY, previous=PREVIOUS)
     resource.stat = values("20240531", 1)
@@ -112,6 +113,7 @@ def test_stats_cache_reuses_valid_value_and_failed_refresh_keeps_old_value(monke
 
 def test_stats_validation_keeps_parser_cause_and_custom_dominant_hook(monkeypatch):
     resource = SimpleNamespace(stat={0: object()}, stat2={0: object()})
+    resource.date_rows = lambda member: getattr(resource, member).values()
     monkeypatch.setattr(shortline, "_dominant_date_and_coverage", lambda rows: ("invalid", 1.0))
     with pytest.raises(ResourceFormatError) as caught:
         shortline._validate_stats_resource_dates(resource, target=DAY, previous=PREVIOUS)

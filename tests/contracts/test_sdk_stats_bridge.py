@@ -54,14 +54,15 @@ def test_native_stats_line_splitting_gbk_ignore_and_extra_columns_match_original
     assert stats.parse_tdx_stats_archive(payload) == _legacy(payload, monkeypatch)
 
 
-def test_native_stats_duplicate_errors_keep_original_message_and_five_key_limit(monkeypatch):
+def test_native_stats_identical_duplicates_warn_with_five_key_limit(monkeypatch, caplog):
     rows = b"\n".join(_line(35, code=str(code)).encode() for code in range(6) for _ in range(2))
     payload = _zip(rows, _line(21).encode())
-    with pytest.raises(ResourceFormatError) as expected:
-        _legacy(payload, monkeypatch)
-    with pytest.raises(ResourceFormatError) as actual:
-        stats.parse_tdx_stats_archive(payload)
-    assert str(actual.value) == str(expected.value)
+    expected = _legacy(payload, monkeypatch)
+    actual = stats.parse_tdx_stats_archive(payload)
+    assert actual == expected
+    assert actual.stat_count == 6
+    assert all(row.diagnostic is None for row in actual.stat.values())
+    assert "duplicate securities=6, conflicts=0, sample=1:0, 1:1, 1:2, 1:3, 1:4;" in caplog.text
 
 
 def test_native_stats_empty_table_error_precedes_duplicate_errors(monkeypatch):
