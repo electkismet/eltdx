@@ -16,7 +16,7 @@ EX / MAC / MAC-EX 的完整返回字段另见 [扩展返回模型](extended/返�
 | `raw_payload` | 当前响应 payload 原始 bytes                |
 | `*_milli`     | 毫厘价格，通常 `price = price_milli / 1000` |
 
-## 行情时间
+## 行情时间 {#quote-time}
 
 `QuoteSnapshot`、`LegacyQuote`、`CategoryQuoteRecord` 和 `QuoteRefreshRecord` 提供以下用法。
 
@@ -28,6 +28,8 @@ print(quote.quote_datetime(date(2026, 12, 10)))  # 使用该条行情对应的�
 ```
 
 `quote_time` 返回 `datetime.time | None`。`quote_datetime(trading_date)` 返回无时区的 `datetime | None`，日期由调用方提供。日期应与行情对应，休市后返回的快照可能属于之前的交易日。原始值无效时这两个结果为 `None`，原始字段继续保留。`to_jsonable()` 和 `to_json()` 输出中同时包含 ISO 格式的 `quote_time`。
+
+这里的日期参数只用于上述四类行情记录。它们目前已解析的时间字段只提供日内时刻。其他接口可以自带完整日期时间，例如 [MAC 个股特征快照](extended/mac-get_symbol_info.md) 的 `time`，由服务器返回的日期和时刻组合得到。握手的 `server_datetime` 表示服务器时间，不能直接视为每只证券的最后行情日期。
 
 快照、旧版行情和分类行情的时间通常按 `HHMMmmmm` 解码，末四位表示万分之一分钟。例如 `15329131` 对应 `15:32:54.786000`。分钟位达到 60 时，按兼容编码将小时后的六位作为百万分之一小时处理。刷新和订阅的 `update_time_raw` 使用 `HHMMSS`，例如 `153254` 对应 `15:32:54`。
 

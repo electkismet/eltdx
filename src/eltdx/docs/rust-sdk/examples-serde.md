@@ -59,3 +59,5 @@ requires_deserialize::<eltdx::types::EventTime>();
 ```
 
 实际运行合同位于 `crates/eltdx/tests/serde_contract.rs`：有限值/极端整数/scale/provenance、f32/f64 负零、各三种非有限值拒绝及原始位不变、显示与来源单位、raw byte/缺失/空数组、五类时间格式、checked constructor 拒绝及未知变体边界。测试的 `serde_json` 是 dev-dependency；`serde` 单独 feature 不因此增加 JSON 生产依赖。编写了合同不等于其已通过，最终须运行对应 feature 的 integration tests 与 doctests。
+
+行情快照的 `TimeOfDay` 在存在小数秒时额外序列化 `microsecond`。`clock()` 和 `microsecond()` 分别读取整秒与小数部分，原始时间保留在 `Snapshot::server_time_raw()`。
