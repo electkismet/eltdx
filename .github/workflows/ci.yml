@@ -122,10 +122,9 @@ jobs:
   runtime-stress-evidence:
     name: Aggregate Windows and Linux stress evidence
     needs: runtime-stress
-    # When an upstream quality gate fails, runtime-stress is skipped and has
-    # no artifacts to aggregate. Preserve the original failure instead of
-    # reporting a misleading "found 0" aggregation error.
-    if: always() && needs.runtime-stress.result != 'skipped'
+    # Aggregate completed stress runs, including failures with diagnostics.
+    # Skip aggregation when the workflow or stress runs were cancelled.
+    if: ${{ !cancelled() && (needs.runtime-stress.result == 'success' || needs.runtime-stress.result == 'failure') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
