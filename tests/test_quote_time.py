@@ -1,7 +1,7 @@
 """Clock decoding on all public HQ quote models."""
 
 from dataclasses import fields
-from datetime import date, datetime, time
+from datetime import date, time
 
 import pytest
 
@@ -54,10 +54,7 @@ def test_quote_clock(model, field, raw, expected):
     assert printed_field in str(row)
     assert printed_field in repr([row])
     assert f"{field}={raw}, {printed_field}" in repr(row)
-    actual = row.quote_datetime(date(2026, 12, 10))
-    assert actual == (
-        datetime.combine(date(2026, 12, 10), expected) if expected is not None else None
-    )
+    assert not hasattr(row, "quote_datetime")
     assert to_jsonable(row)["quote_time"] == (
         expected.isoformat() if expected is not None else None
     )

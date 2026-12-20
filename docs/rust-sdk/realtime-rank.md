@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.9"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.10"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, TdxClient};
@@ -46,7 +46,7 @@ fn main() -> Result<()> {
 
 `with_count(None)?` 会按预算扫描，把 `end()` 与结果一起检查。
 
-[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.9/eltdx/helpers/struct.HelperService.html#method.realtime_rank)
+[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.10/eltdx/helpers/struct.HelperService.html#method.realtime_rank)
 
 ## 行情时间
 

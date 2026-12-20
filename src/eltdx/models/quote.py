@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
-from datetime import date, datetime, time
+from datetime import time
 from reprlib import recursive_repr
 
 from .._native_abi import load_native
@@ -50,11 +50,6 @@ class QuoteSnapshot:
     def quote_time(self) -> time | None:
         """Decoded clock, or None for invalid raw values. No date is inferred."""
         return load_native().quote_time(self.time_raw, False)
-
-    def quote_datetime(self, trading_date: date) -> datetime | None:
-        """Combine the clock with the caller's quote date, preserving fractions."""
-        clock = self.quote_time
-        return datetime.combine(trading_date, clock) if clock is not None else None
 
     @property
     def full_code(self) -> str:
@@ -117,11 +112,6 @@ class LegacyQuote:
     def quote_time(self) -> time | None:
         """Decoded clock, or None for invalid raw values. No date is inferred."""
         return load_native().quote_time(self.server_time_raw, False)
-
-    def quote_datetime(self, trading_date: date) -> datetime | None:
-        """Combine the clock with the caller's quote date, preserving fractions."""
-        clock = self.quote_time
-        return datetime.combine(trading_date, clock) if clock is not None else None
 
     @property
     def full_code(self) -> str:
@@ -201,11 +191,6 @@ class CategoryQuoteRecord:
         """Decoded clock, or None for invalid raw values. No date is inferred."""
         return load_native().quote_time(self.server_time_raw, False)
 
-    def quote_datetime(self, trading_date: date) -> datetime | None:
-        """Combine the clock with the caller's quote date, preserving fractions."""
-        clock = self.quote_time
-        return datetime.combine(trading_date, clock) if clock is not None else None
-
     @property
     def full_code(self) -> str:
         return f"{self.exchange}{self.code}"
@@ -277,11 +262,6 @@ class QuoteRefreshRecord:
     def quote_time(self) -> time | None:
         """Decoded clock, or None for invalid raw values. No date is inferred."""
         return load_native().quote_time(self.update_time_raw, True)
-
-    def quote_datetime(self, trading_date: date) -> datetime | None:
-        """Combine the clock with the caller's quote date, preserving fractions."""
-        clock = self.quote_time
-        return datetime.combine(trading_date, clock) if clock is not None else None
 
     @property
     def full_code(self) -> str:
