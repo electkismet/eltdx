@@ -49,6 +49,11 @@ def test_quote_clock(model, field, raw, expected):
     row = model(**{item.name: 0 for item in fields(model)} | {field: raw})
     assert row.quote_time == expected
     assert getattr(row, field) == raw
+    printed_clock = repr(expected.isoformat()) if expected is not None else "None"
+    printed_field = f"quote_time={printed_clock}"
+    assert printed_field in str(row)
+    assert printed_field in repr([row])
+    assert f"{field}={raw}, {printed_field}" in repr(row)
     actual = row.quote_datetime(date(2026, 12, 10))
     assert actual == (
         datetime.combine(date(2026, 12, 10), expected) if expected is not None else None

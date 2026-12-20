@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.8"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.0-beta.9"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, SecurityId, TdxClient};
@@ -48,4 +48,4 @@ fn main() -> Result<()> {
 
 
 
-[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.8/eltdx/services/struct.CompanyInfoService.html#method.content)
+[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.9/eltdx/services/struct.CompanyInfoService.html#method.content)
