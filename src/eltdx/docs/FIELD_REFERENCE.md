@@ -21,15 +21,12 @@ EX / MAC / MAC-EX 的完整返回字段另见 [扩展返回模型](extended/返�
 `QuoteSnapshot`、`LegacyQuote`、`CategoryQuoteRecord` 和 `QuoteRefreshRecord` 提供以下用法。
 
 ```python
-from datetime import date
-
-print(quote.quote_time)                         # datetime.time，例如 15:32:54.786000
-print(quote.quote_datetime(date(2026, 12, 10)))  # 使用该条行情对应的日期
+print(quote)             # 完整行情包含解析后的 quote_time
+print(quote.quote_time)  # 单独读取，例如 15:32:54.786000
 ```
 
-`quote_time` 返回 `datetime.time | None`。`quote_datetime(trading_date)` 返回无时区的 `datetime | None`，日期由调用方提供。日期应与行情对应，休市后返回的快照可能属于之前的交易日。原始值无效时这两个结果为 `None`，原始字段继续保留。`to_jsonable()` 和 `to_json()` 输出中同时包含 ISO 格式的 `quote_time`。
-
-这里的日期参数只用于上述四类行情记录。它们目前已解析的时间字段只提供日内时刻。其他接口可以自带完整日期时间，例如 [MAC 个股特征快照](extended/mac-get_symbol_info.md) 的 `time`，由服务器返回的日期和时刻组合得到。握手的 `server_datetime` 表示服务器时间，不能直接视为每只证券的最后行情日期。
+`quote_time` 返回 `datetime.time | None`，原始值无效时为 `None`。`to_jsonable()` 和 `to_json()` 输出中包含 ISO 格式的 `quote_time`。
+上述四类行情记录目前提供已解析的日内时刻。其他接口可以自带完整日期时间，例如 [MAC 个股特征快照](extended/mac-get_symbol_info.md) 的 `time`，由服务器返回的日期和时刻组合得到。握手的 `server_datetime` 表示服务器时间，不能直接视为每只证券的最后行情日期。
 
 `quote_time` 自 Python 正式版 `3.3.9`、测试版 `3.4.0b8` 起可用。从 Python 正式版 `3.3.10`、测试版 `3.4.0b9` 起，直接打印整条行情或行情列表时，`quote_time` 会紧跟原始时间显示，例如 `time_raw=15329131, quote_time='15:32:54.786000'`。单独读取 `quote.quote_time` 返回 `datetime.time`，JSON 输出也包含可读时间。
 
