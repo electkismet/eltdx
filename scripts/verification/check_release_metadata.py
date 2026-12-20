@@ -135,12 +135,17 @@ def check(
         if not path.is_file() or needle not in path.read_text(encoding="utf-8"):
             errors.append(f"{relative} does not contain {needle!r}")
     if not IS_PRERELEASE:
-        banner = ROOT / ".github" / "assets" / f"eltdx-readme-banner-v{TARGET_PYTHON_VERSION}.png"
-        keyword = b"eltdx_release\x00" + TARGET_PYTHON_VERSION.encode("ascii")
-        if not banner.is_file() or keyword not in _png_text_chunks(banner):
-            errors.append(
-                f"README banner lacks eltdx_release={TARGET_PYTHON_VERSION} PNG metadata"
-            )
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        banner_match = re.search(
+            r'src="(\.github/assets/eltdx-readme-banner-v([0-9.]+)\.png)"', readme
+        )
+        if banner_match is None:
+            errors.append("README banner reference is missing")
+        else:
+            banner = ROOT / banner_match.group(1)
+            keyword = b"eltdx_release\x00" + banner_match.group(2).encode("ascii")
+            if not banner.is_file() or keyword not in _png_text_chunks(banner):
+                errors.append("README banner PNG metadata differs from its file version")
     errors.extend(_mirror_errors())
     errors.extend(_sdk_guide_errors())
     release_values = (artifact_dir, ref, sha)

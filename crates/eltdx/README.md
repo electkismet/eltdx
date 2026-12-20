@@ -10,8 +10,7 @@ supported prebuilt wheel does not require the user to install Rust tools.
 
 ```toml
 [dependencies]
-# For development from a local checkout:
-eltdx = { path = "/absolute/candidate/crates/eltdx" }
+eltdx = "=3.4.0"
 ```
 
 ```rust
