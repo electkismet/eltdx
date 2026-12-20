@@ -88,3 +88,38 @@ pub fn parse_command_response(
     let parsed = CommandResponse::parse(request, response).map_err(protocol_error)?;
     response::to_python(py, parsed)
 }
+
+/// Shared Rust clock decoder for the Python quote models.
+#[pyfunction]
+pub fn quote_time(py: Python<'_>, raw: i64, refresh: bool) -> PyResult<Option<Py<PyAny>>> {
+    use eltdx_protocol::unit::TimeOfDayParts;
+    let clock = if refresh {
+        TimeOfDayParts::from_hhmmss(raw)
+    } else {
+        TimeOfDayParts::from_quote_raw(raw)
+    };
+    clock
+        .map(|value| {
+            py.import("datetime")?
+                .getattr("time")?
+                .call1((value.hour, value.minute, value.second, value.microsecond))
+                .map(Bound::unbind)
+        })
+        .transpose()
+}
+
+/// Parse a source YYYYMMDD scalar without inferring missing calendar values.
+#[pyfunction]
+pub fn calendar_date(py: Python<'_>, raw: i64) -> PyResult<Option<Py<PyAny>>> {
+    let value = u32::try_from(raw)
+        .ok()
+        .and_then(eltdx_protocol::unit::DateParts::from_yyyymmdd);
+    value
+        .map(|date| {
+            py.import("datetime")?
+                .getattr("date")?
+                .call1((date.year, date.month, date.day))
+                .map(Bound::unbind)
+        })
+        .transpose()
+}

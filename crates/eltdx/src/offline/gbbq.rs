@@ -26,6 +26,10 @@ impl GbbqRecord {
     pub fn code(&self) -> &str {
         &self.code
     }
+    /// Validated source calendar date. Invalid integers remain in date_raw().
+    pub fn date(&self) -> Option<crate::TradingDate> {
+        bars::decode_date(self.date_raw).ok()
+    }
     pub const fn date_raw(&self) -> u32 {
         self.date_raw
     }

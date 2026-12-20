@@ -65,3 +65,5 @@ fn show_local_report(path: &Path) -> Result<()> {
 - 用 `rows()` 获取记录，用 `date_source()` 检查报告日期依据，用 `completion()` 判断解析状态。
 
 [查看联网财报服务](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.7/eltdx/financial/struct.FinancialService.html) · [查看本地财报解析接口](https://electkismet.github.io/eltdx/rust-api/3.4.0-beta.7/eltdx/offline/financial/)
+
+股本变迁记录通过 `record.date()` 取得 `Option<TradingDate>`，`date_raw()` 保留源整数。专业财报记录和 `FinancialHeader` 通过 `report_date()` 读取报告期，源整数可通过 `report_date_raw()` 查询。

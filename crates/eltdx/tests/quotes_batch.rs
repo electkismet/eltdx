@@ -494,3 +494,38 @@ fn category_offset_exhaustion_returns_requested_window_without_invalid_cursor(
     }
     Ok(())
 }
+
+#[test]
+fn snapshot_clock_is_decoded_through_public_service() -> Result<(), Box<dyn std::error::Error>> {
+    let mut payload = snapshots(&[("600000", 1000)]);
+    let mut offset = 13;
+    for _ in 0..5 {
+        (_, offset) = eltdx_protocol::unit::consume_varint(&payload, offset)?;
+    }
+    let (_, end) = eltdx_protocol::unit::consume_varint(&payload, offset)?;
+    let mut encoded = Vec::new();
+    hq_server::append_varint(&mut encoded, 15_329_131);
+    payload.splice(offset..end, encoded);
+    let server = Server::start(move |request| match request.msg_type {
+        0x044d => catalog(request),
+        0x054c => payload.clone(),
+        _ => panic!("unexpected request"),
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let result = client
+        .quotes()
+        .snapshots(&ids(&["sh600000"]), &OperationOptions::default())?;
+    let BatchItemState::Present(row) = result.items()[0].state() else {
+        panic!("snapshot missing");
+    };
+    assert_eq!(row.server_time_raw(), 15_329_131);
+    assert_eq!(row.event_time().clock(), Some((15, 32, 54)));
+    assert_eq!(row.event_time().microsecond(), Some(786_000));
+    assert_eq!(row.event_time().date(), None);
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}

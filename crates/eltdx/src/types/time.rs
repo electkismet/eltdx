@@ -146,6 +146,8 @@ enum EventTimeKind {
         hour: u8,
         minute: u8,
         second: u8,
+        #[cfg_attr(feature = "serde", serde(skip_serializing_if = "is_zero_microsecond"))]
+        microsecond: u32,
     },
     UnknownRaw(i64),
 }
@@ -181,7 +183,42 @@ impl EventTime {
             hour,
             minute,
             second,
+            microsecond: 0,
         }))
+    }
+
+    /// Decode a snapshot, legacy or category clock without inventing a date.
+    pub fn from_quote_raw(raw: i64) -> Self {
+        Self::from_clock_parts(
+            raw,
+            eltdx_protocol::unit::TimeOfDayParts::from_quote_raw(raw),
+        )
+    }
+
+    /// Decode the HHMMSS clock used by refresh and subscription cursors.
+    pub fn from_hhmmss(raw: i64) -> Self {
+        Self::from_clock_parts(raw, eltdx_protocol::unit::TimeOfDayParts::from_hhmmss(raw))
+    }
+
+    fn from_clock_parts(raw: i64, value: Option<eltdx_protocol::unit::TimeOfDayParts>) -> Self {
+        match value {
+            Some(value) => Self(EventTimeKind::TimeOfDay {
+                hour: value.hour,
+                minute: value.minute,
+                second: value.second,
+                microsecond: value.microsecond,
+            }),
+            None => Self::unknown_raw(raw),
+        }
+    }
+
+    /// Fractional part of the second. Date-only and unknown values return None.
+    pub const fn microsecond(self) -> Option<u32> {
+        match self.0 {
+            EventTimeKind::TimeOfDay { microsecond, .. } => Some(microsecond),
+            EventTimeKind::Shanghai { .. } | EventTimeKind::Local { .. } => Some(0),
+            EventTimeKind::TradingDate(_) | EventTimeKind::UnknownRaw(_) => None,
+        }
     }
 
     /// Retains an event-time scalar whose wire encoding has not been established.
@@ -300,6 +337,7 @@ impl EventTime {
                 hour,
                 minute,
                 second,
+                ..
             } => Some((hour, minute, second)),
             EventTimeKind::UnknownRaw(_) => None,
         }
@@ -367,4 +405,9 @@ fn civil_from_days(days: i64) -> (i64, u8, u8) {
 
 fn date_error(message: &str) -> Error {
     Error::new(ErrorKind::InvalidArgument, message).with_context("field", "date/time")
+}
+
+#[cfg(feature = "serde")]
+fn is_zero_microsecond(value: &u32) -> bool {
+    *value == 0
 }

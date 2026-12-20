@@ -223,3 +223,22 @@ fn scaled_price_rounding_preserves_large_integers_and_integer_boundaries() -> el
     );
     Ok(())
 }
+
+#[test]
+fn quote_clock_keeps_subseconds_and_unknown_values() {
+    let clock = eltdx::EventTime::from_quote_raw(15_329_131);
+    assert_eq!(clock.clock(), Some((15, 32, 54)));
+    assert_eq!(clock.microsecond(), Some(786_000));
+    assert_eq!(clock.date(), None);
+    let refresh = eltdx::EventTime::from_hhmmss(153254);
+    assert_eq!(refresh.clock(), Some((15, 32, 54)));
+    assert_eq!(refresh.microsecond(), Some(0));
+    assert_eq!(
+        eltdx::EventTime::from_quote_raw(-1).unknown_raw_value(),
+        Some(-1)
+    );
+    assert_eq!(
+        eltdx::EventTime::from_hhmmss(96000).unknown_raw_value(),
+        Some(96000)
+    );
+}

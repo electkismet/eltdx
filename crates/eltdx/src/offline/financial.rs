@@ -327,6 +327,10 @@ impl FinancialHeader {
     pub const fn unknown(&self) -> i16 {
         self.unknown
     }
+    /// Validated date from the original header, independent of record overrides.
+    pub fn report_date(&self) -> Option<TradingDate> {
+        date_parts(self.report_date_raw)
+    }
     pub const fn report_date_raw(&self) -> u32 {
         self.report_date_raw
     }

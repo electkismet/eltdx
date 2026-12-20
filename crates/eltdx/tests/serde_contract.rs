@@ -221,3 +221,15 @@ fn checked_security_exports_fields_while_unknown_units_are_explicit_variants() {
     assert!(serde_json::from_value::<RatioUnit>(json!("FutureRatio")).is_err());
     assert!(serde_json::from_value::<ValueProvenance>(json!("FutureRule")).is_err());
 }
+
+#[test]
+fn quote_clock_json_preserves_microseconds() {
+    assert_eq!(
+        serde_json::to_value(EventTime::from_quote_raw(15_329_131)).unwrap(),
+        json!({"TimeOfDay": {"hour": 15, "minute": 32, "second": 54, "microsecond": 786000}})
+    );
+    assert_eq!(
+        serde_json::to_value(EventTime::from_hhmmss(153254)).unwrap(),
+        json!({"TimeOfDay": {"hour": 15, "minute": 32, "second": 54}})
+    );
+}

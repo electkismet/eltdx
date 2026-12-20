@@ -39,3 +39,5 @@ with open_calc_client() as client:              # 指向计算服务器
 - zip 损坏或缺少 `.dat` 时抛 `eltdx.exceptions.ResourceFormatError`。
 - 解析器与模型同时被 `eltdx.offline.read_history_financial` 复用，保持单一事实来源。
 - 计算服务器与行情主站是不同服务器，`open_calc_client()` 默认使用 `CALC_HOSTS`。
+
+`record.date` 返回报告期的 `datetime.date | None`，例如 `date(2026, 3, 31)`。`record.report_date` 继续保留 `YYYYMMDD` 整数。无效日期返回 `None`，JSON 导出包含可读的 `date`。

@@ -69,6 +69,8 @@ pub const ABI_VERSION: u32 = 1;
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("ABI_VERSION", ABI_VERSION)?;
     error::register(module)?;
+    module.add_function(wrap_pyfunction!(protocol::calendar_date, module)?)?;
+    module.add_function(wrap_pyfunction!(protocol::quote_time, module)?)?;
     module.add_class::<extension_lifecycle::NativeExtensionSession>()?;
     module.add_class::<extension_lifecycle::NativeExtensionOperation>()?;
     module.add_function(wrap_pyfunction!(

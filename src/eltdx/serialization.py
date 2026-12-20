@@ -8,7 +8,10 @@ from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
+from .models.quote import CategoryQuoteRecord, LegacyQuote, QuoteRefreshRecord, QuoteSnapshot
 from .models.trade_batch import TradeBatch
+from .offline.gbbq import GbbqRecord
+from .offline.models import FinancialRecord
 
 
 def to_jsonable(value: Any) -> Any:
@@ -28,7 +31,12 @@ def to_jsonable(value: Any) -> Any:
         return to_jsonable(value.to_page())
 
     if is_dataclass(value) and not isinstance(value, type):
-        return {field.name: to_jsonable(getattr(value, field.name)) for field in fields(value)}
+        result = {field.name: to_jsonable(getattr(value, field.name)) for field in fields(value)}
+        if isinstance(value, (QuoteSnapshot, LegacyQuote, CategoryQuoteRecord, QuoteRefreshRecord)):
+            result["quote_time"] = to_jsonable(value.quote_time)
+        if isinstance(value, (GbbqRecord, FinancialRecord)):
+            result["date"] = to_jsonable(value.date)
+        return result
 
     if isinstance(value, dict):
         return {str(to_jsonable(key)): to_jsonable(item) for key, item in value.items()}
