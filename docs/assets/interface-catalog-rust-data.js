@@ -287,7 +287,7 @@ window.ELTDX_RUST_CATALOG = (function (pythonCatalog) {
     ["macex-goods-list", [["goods", "", "goods(&self, query: &GoodsQuery, options: &OperationOptions)", "Result<PageResult<GoodsItem>>"]]],
     ["macex-quotes", [["quotes", "", "quotes(&self, query: &QuotesQuery, options: &OperationOptions)", "Result<Vec<Quote>>"]]],
     ["macex-goods-quotes-list", [["quote_list", "", "quote_list(&self, query: &QuoteListQuery, options: &OperationOptions)", "Result<PageResult<Quote>>"]]],
-    ["macex-bars", [["bars", "", "bars(&self, query: &BarsQuery, options: &OperationOptions)", "Result<Vec<Bar>>"]]],
+    ["macex-bars", [["bars", "单品种查询", "bars(&self, query: &BarsQuery, options: &OperationOptions)", "Result<Vec<Bar>>"], ["bars_batch", "批量并发查询", "bars_batch(&self, queries: &[BarsQuery], max_workers: NonZeroUsize, options: &OperationOptions)", "Result<Vec<Result<Vec<Bar>>>>"]]],
     ["macex-minute", [["tick_chart", "", "tick_chart(&self, query: &TickChartQuery, options: &OperationOptions)", "Result<TickChart>"]]],
     ["macex-goods-chart-sampling", [["chart_sampling", "", "chart_sampling(&self, query: &ChartSamplingQuery, options: &OperationOptions)", "Result<Vec<WireFloat>>"]]],
     ["macex-trades", [["transactions", "", "transactions(&self, query: &TransactionsQuery, options: &OperationOptions)", "Result<PageResult<Transaction>>"]]],

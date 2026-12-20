@@ -7,7 +7,7 @@ use crate::ex::session::{Lease, Session};
 use crate::ex::transport::Work;
 use crate::ex::{config::ExConfig, models::Decoded};
 use crate::operation::{ChildPurpose, OperationContext, WorkLimits};
-use crate::session::SessionOwner;
+use crate::session::{OwnerTaskGroup, SessionOwner};
 use crate::types::{Diagnostic, EnrichmentStatus, ResultMeta, SourceStamp};
 use crate::{Error, ErrorKind, OperationOptions, RawPolicy, Result, TimeoutPhase};
 use bytes::Bytes;
@@ -105,6 +105,27 @@ impl MacOwner {
             }));
         }
         Ok(cached.clone())
+    }
+    /// An independent connection with the caller's close state and operation budget.
+    pub(crate) fn batch_connection(&self, offset: usize) -> Result<BatchConnection> {
+        let mut config = self.config.clone();
+        let mut endpoints = config.endpoints().to_vec();
+        let shift = offset % endpoints.len();
+        endpoints.rotate_left(shift);
+        config = config.with_endpoints(endpoints)?;
+        let session = Session::with_profile(
+            config.endpoints().to_vec(),
+            Arc::clone(&self.session.profile),
+        );
+        Ok(BatchConnection(MacOwner {
+            config,
+            session,
+            common: self.common.clone(),
+            owner: Arc::clone(&self.owner),
+            domain: self.domain,
+            catalogs: Mutex::new(super::catalog::Catalogs::default()),
+            goods_owner: Mutex::new(None),
+        }))
     }
     pub fn context(
         &self,
@@ -530,4 +551,15 @@ pub(crate) fn rows<T>(
         .collect::<Result<Vec<_>>>()?;
     let count = value.len();
     decoded(value, Some(count), ranges)
+}
+
+/// The parent owner tracks in-flight workers separately. Retire and unregister
+/// the temporary idle session when its bucket finishes, including unwinding.
+pub(crate) struct BatchConnection(pub MacOwner);
+impl Drop for BatchConnection {
+    fn drop(&mut self) {
+        self.0.session.stop();
+        let task: Arc<dyn OwnerTaskGroup> = self.0.session.clone();
+        self.0.owner.unregister_task_group(&task);
+    }
 }

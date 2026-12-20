@@ -13,6 +13,11 @@ hide:
 | --- | --- | --- | --- |
 | MacExClient | 7727 | 0x122E | `list[MacBar]` |
 
+| 调用方式 | API |
+| --- | --- |
+| 单品种查询 | `MacExClient.goods_kline(...)` |
+| 批量并发查询 | `MacExClient.goods_kline_batch(...)`，下一版本提供 |
+
 ## 调用签名
 
 ```text
@@ -42,6 +47,37 @@ with MacExClient() as client:
     result = client.goods_kline(74, "AAPL", period=Period.DAILY, count=100)
     print(result)
 ```
+
+## 批量并发查询 {#batch-kline}
+
+以下批量接口在下一版本提供。多个工作连接按顺序分配到候选主机，每个工作连接复用自己的 MAC-EX 登录与连接。默认最多 4 个工作连接，实际数量不超过去重后的品种数。
+
+```python
+from eltdx.ex import MacExClient
+
+client = MacExClient(timeout=5)
+results = client.goods_kline_batch(
+    [(47, "IFL0"), (30, "RBL8")],
+    count=100,
+    max_workers=2,
+    on_error="collect",
+)
+for identity, result in results.items():
+    if isinstance(result, Exception):
+        print(identity, "失败", result)
+    else:
+        print(identity, len(result))
+```
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `items` | 必填 | `(market, code)` 序列，支持迭代器。重复身份只请求一次。 |
+| `period / start / count / adjust` | 与 `goods_kline` 相同 | 每个品种使用相同查询条件与解析逻辑。 |
+| `max_workers` | `4` | 同时使用的独立工作连接数，须为正整数。 |
+| `hosts` | 客户端候选主机 | 显式传入时覆盖批量查询的候选主机，单品种和单工作连接时也生效。空列表报错。 |
+| `on_error` | `"raise"` | `"raise"` 在工作连接全部关闭后抛出输入顺序中的首个错误。`"collect"` 逐品种返回数据或异常，其他品种继续查询。 |
+
+返回字典按首次出现的输入身份排列。空列表表示请求成功但未取得记录，异常对象表示该品种查询失败。工作连接在批次结束或异常退出时关闭，调用方原有连接保留。每次请求沿用客户端的超时及重试设置，整批耗时随品种数和重试次数增加。
 
 ## 分页、单位与限制
 

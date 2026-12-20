@@ -72,6 +72,7 @@ hide:
 | `MacExClient.goods_quotes` | 0x122B | list[MacQuoteField] | [批量报价与净值](macex-goods_quotes.md) |
 | `MacExClient.goods_quotes_list` | 0x2562 / 0x23F5 + 0x122B | list[MacQuoteField] | [列表报价](macex-goods_quotes_list.md) |
 | `MacExClient.goods_kline` | 0x122E | list[MacBar] | [扩展市场K线](macex-goods_kline.md) |
+| `MacExClient.goods_kline_batch` | 0x122E / 多连接并发 | dict[tuple[int, str], list[MacBar] 或 Exception] | [批量K线](macex-goods_kline.md#batch-kline) |
 | `MacExClient.goods_tick_chart` | 0x122D | MacTickChart | [单日分时](macex-goods_tick_chart.md) |
 | `MacExClient.goods_chart_sampling` | 0x254D | list[float] | [分时缩略采样](macex-goods_chart_sampling.md) |
 | `MacExClient.goods_transaction` | 0x122F / 0x23FC / 0x2406 | list[MacTransaction] | [成交明细](macex-goods_transaction.md) |

@@ -2385,13 +2385,24 @@ window.ELTDX_CATALOG = {
       "aliases": [
         "MacExClient",
         "0x122E",
-        "goods_kline"
+        "goods_kline",
+        "goods_kline_batch"
       ],
       "protocol": "0x122E / 7727",
       "kind": "同步客户端 / 协议接口",
       "summary": "读取基金、外盘、期货等扩展品种的 K 线。",
       "return_model": "list[MacBar]",
-      "doc": "extended/macex-goods_kline.md"
+      "doc": "extended/macex-goods_kline.md",
+      "calls": [
+        {
+          "label": "单品种查询",
+          "api": "MacExClient.goods_kline(...)"
+        },
+        {
+          "label": "批量并发查询",
+          "api": "MacExClient.goods_kline_batch(...)"
+        }
+      ]
     },
     {
       "id": "macex-minute",

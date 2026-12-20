@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from operator import index
 from sys import modules as _MODULES
+from threading import Event
 from types import TracebackType
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from eltdx.ex._hk_transaction import (
     _fetch_all_hk_transactions_sync,
@@ -414,6 +417,75 @@ class MacExClient:
         return load_native().extension_single(
             self, "mac_ex", "bars", (market, code, period, start, count, adjust), None, _MODULES[__name__],
         )
+
+    def goods_kline_batch(
+        self,
+        items: Iterable[tuple[int, str]],
+        *,
+        period: Period = Period.DAILY,
+        start: int = 0,
+        count: int = 800,
+        adjust: Adjust = Adjust.NONE,
+        max_workers: int = 4,
+        hosts: list[str] | None = None,
+        on_error: Literal["raise", "collect"] = "raise",
+    ) -> dict[tuple[int, str], list[MacBar] | Exception]:
+        """批量获取 MAC-EX K 线，每个工作连接复用现有登录、重试和解析。
+
+        结果按输入代码顺序返回，重复代码只请求一次。默认在全部工作连接
+        关闭后抛出首个错误。on_error="collect" 将对应异常放入结果，
+        其余代码继续查询。hosts 在单品种和单工作连接时同样生效。
+        超时沿用客户端的单次请求设置，整批耗时取决于品种数和重试。
+        """
+        workers = index(max_workers)
+        if workers < 1:
+            raise ValueError("max_workers must be >= 1")
+        if on_error not in ("raise", "collect"):
+            raise ValueError("on_error must be 'raise' or 'collect'")
+        host_pool = list(hosts) if hosts is not None else self._ordered_hosts()
+        if not host_pool:
+            raise ValueError("hosts 不能为空")
+        targets = list(dict.fromkeys((int(market), str(code)) for market, code in items))
+        if not targets:
+            return {}
+        workers = min(workers, len(targets))
+        stopped = Event()
+
+        def run_bucket(worker: int) -> list[tuple[tuple[int, str], list[MacBar] | Exception]]:
+            offset = worker % len(host_pool)
+            ordered = host_pool[offset:] + host_pool[:offset]
+            client = type(self)(
+                host=ordered[0], port=self._port, timeout=self._timeout, hosts=ordered,
+            )
+            rows = []
+            try:
+                for market, code in targets[worker::workers]:
+                    if stopped.is_set():
+                        break
+                    try:
+                        value = client.goods_kline(
+                            market, code, period=period, start=start, count=count, adjust=adjust,
+                        )
+                    except Exception as error:
+                        value = error
+                    rows.append(((market, code), value))
+            finally:
+                client.close()
+            return rows
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            try:
+                buckets = list(pool.map(run_bucket, range(workers)))
+            except BaseException:
+                stopped.set()
+                raise
+        collected = dict(row for bucket in buckets for row in bucket)
+        results = {key: collected[key] for key in targets}
+        if on_error == "raise":
+            for value in results.values():
+                if isinstance(value, Exception):
+                    raise value
+        return results
 
     # ------------------------------------------------------------------ #
     # 分时

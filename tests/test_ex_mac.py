@@ -211,3 +211,107 @@ def test_from_best_host_probes_with_mac_ex_mode_and_login(
     assert calls[0]["mac_ex_mode"] is True
     assert calls[0]["factory"] is MacExLoginCmd
     assert client._host == "best.example"
+
+
+@pytest.fixture
+def batch_worker():
+    class Worker(MacExClient):
+        created = []
+        calls = []
+        closed = []
+        failure = None
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.created.append(self)
+
+        def goods_kline(self, market, code, **kwargs):
+            self.calls.append((self._host, market, code, kwargs))
+            if code == "BAD":
+                raise self.failure or RuntimeError("bad symbol")
+            return [code]
+
+        def close(self):
+            self.closed.append(self)
+
+    return Worker
+
+
+def test_mac_ex_goods_kline_batch_order_hosts_parameters_and_reuse(batch_worker):
+    from eltdx.ex.mac_commands import Adjust
+
+    client = batch_worker(host="original", hosts=["original"])
+    result = client.goods_kline_batch(
+        [(30, "A"), (47, "B"), (30, "C"), (30, "A")],
+        hosts=["h1", "h2"], max_workers=2, period=Period.DAILY,
+        start=10, count=20, adjust=Adjust.NONE,
+    )
+    assert list(result) == [(30, "A"), (47, "B"), (30, "C")]
+    assert result[(30, "C")] == ["C"]
+    assert len(batch_worker.created) == 3
+    assert len(batch_worker.closed) == 2
+    assert client not in batch_worker.closed
+    assert {(host, code) for host, _, code, _ in batch_worker.calls} == {
+        ("h1", "A"), ("h1", "C"), ("h2", "B"),
+    }
+    assert all(kwargs == dict(period=Period.DAILY, start=10, count=20, adjust=Adjust.NONE)
+               for _, _, _, kwargs in batch_worker.calls)
+
+
+@pytest.mark.parametrize("items,workers", [([(30, "A")], 4), ([(30, "A"), (30, "B")], 1)])
+def test_mac_ex_goods_kline_batch_honors_hosts_for_small_batches(batch_worker, items, workers):
+    client = batch_worker(host="original", hosts=["original"])
+    client.goods_kline_batch(items, hosts=["override"], max_workers=workers)
+    assert all(call[0] == "override" for call in batch_worker.calls)
+    assert len(batch_worker.created) == 2
+    assert len(batch_worker.closed) == 1
+
+
+def test_mac_ex_goods_kline_batch_collects_failures_and_continues_same_bucket(batch_worker):
+    client = batch_worker(host="fake", hosts=["fake"])
+    result = client.goods_kline_batch(
+        [(30, "BAD"), (30, "GOOD")], max_workers=1, on_error="collect",
+    )
+    assert isinstance(result[(30, "BAD")], RuntimeError)
+    assert result[(30, "GOOD")] == ["GOOD"]
+    assert len(batch_worker.closed) == 1
+
+
+def test_mac_ex_goods_kline_batch_strict_raises_after_connections_close(batch_worker):
+    client = batch_worker(host="fake", hosts=["fake"])
+    with pytest.raises(RuntimeError, match="bad symbol"):
+        client.goods_kline_batch([(30, "BAD"), (30, "GOOD")], max_workers=2)
+    assert len(batch_worker.closed) == 2
+    assert any(call[2] == "GOOD" for call in batch_worker.calls)
+
+
+def test_mac_ex_goods_kline_batch_base_exception_closes_worker(batch_worker):
+    client = batch_worker(host="fake", hosts=["fake"])
+    batch_worker.failure = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt):
+        client.goods_kline_batch([(30, "BAD")], on_error="collect")
+    assert len(batch_worker.closed) == 1
+
+
+def test_mac_ex_goods_kline_batch_empty_and_validation(batch_worker):
+    client = batch_worker(host="fake", hosts=["fake"])
+    assert client.goods_kline_batch([]) == {}
+    assert len(batch_worker.created) == 1
+    for kwargs in [dict(max_workers=0), dict(max_workers=-1), dict(hosts=[]), dict(on_error="skip")]:
+        with pytest.raises(ValueError):
+            client.goods_kline_batch([(30, "A")], **kwargs)
+    with pytest.raises(TypeError):
+        client.goods_kline_batch([(30, "A")], max_workers=1.5)
+
+
+def test_mac_ex_goods_kline_batch_is_actually_concurrent(batch_worker, monkeypatch):
+    from threading import Barrier
+
+    barrier = Barrier(2, timeout=2)
+    def fetch(self, market, code, **kwargs):
+        barrier.wait()
+        return [code]
+    monkeypatch.setattr(batch_worker, "goods_kline", fetch)
+    client = batch_worker(host="fake", hosts=["fake"])
+    result = client.goods_kline_batch([(30, "A"), (30, "B")], max_workers=2)
+    assert result == {(30, "A"): ["A"], (30, "B"): ["B"]}
