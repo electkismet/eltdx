@@ -28,7 +28,7 @@ print(quote.quote_time)  # 单独读取，例如 15:32:54.786000
 `quote_time` 返回 `datetime.time | None`，原始值无效时为 `None`。`to_jsonable()` 和 `to_json()` 输出中包含 ISO 格式的 `quote_time`。
 上述四类行情记录目前提供已解析的日内时刻。其他接口可以自带完整日期时间，例如 [MAC 个股特征快照](extended/mac-get_symbol_info.md) 的 `time`，由服务器返回的日期和时刻组合得到。握手的 `server_datetime` 表示服务器时间，不能直接视为每只证券的最后行情日期。
 
-`quote_time` 自 Python 正式版 `3.3.9`、测试版 `3.4.0b8` 起可用。从 Python 正式版 `3.3.10`、测试版 `3.4.0b9` 起，直接打印整条行情或行情列表时，`quote_time` 会紧跟原始时间显示，例如 `time_raw=15329131, quote_time='15:32:54.786000'`。单独读取 `quote.quote_time` 返回 `datetime.time`，JSON 输出也包含可读时间。
+`quote_time` 自 Python 正式版 `3.3.9`、测试版 `3.4.0b8` 起可用。从 Python 正式版 `3.3.11`、测试版 `3.4.0b10` 起，直接打印整条行情或行情列表时，`quote_time` 会紧跟原始时间显示，例如 `time_raw=15329131, quote_time='15:32:54.786000'`。单独读取 `quote.quote_time` 返回 `datetime.time`，JSON 输出也包含可读时间。
 
 快照、旧版行情和分类行情的时间通常按 `HHMMmmmm` 解码，末四位表示万分之一分钟。例如 `15329131` 对应 `15:32:54.786000`。分钟位达到 60 时，按兼容编码将小时后的六位作为百万分之一小时处理。刷新和订阅的 `update_time_raw` 使用 `HHMMSS`，例如 `153254` 对应 `15:32:54`。
 
@@ -76,7 +76,6 @@ print(quote.quote_time)  # 单独读取，例如 15:32:54.786000
 | `open_price`       | 今开          |
 | `time_raw` | 行情时间原始值 |
 | `quote_time` | 已解析的行情时刻，只读属性，类型为 `datetime.time`，例如 `15:32:54.786000`，无效原始值返回 `None` |
-| `quote_datetime(trading_date)` | 方法，传入行情所属日期后返回 `datetime` 或 `None` |
 | `high_price`       | 最高          |
 | `low_price`        | 最低          |
 | `total_hand`       | 总成交量，单位手    |
@@ -102,7 +101,6 @@ print(quote.quote_time)  # 单独读取，例如 15:32:54.786000
 | `open_price` / `high_price` / `low_price` | 今开 / 最高 / 最低 |
 | `server_time_raw` | 行情时间原始值 |
 | `quote_time` | 已解析的行情时刻，只读属性，类型为 `datetime.time`，例如 `15:32:54.786000`，无效原始值返回 `None` |
-| `quote_datetime(trading_date)` | 方法，传入行情所属日期后返回 `datetime` 或 `None` |
 | `total_hand` / `current_hand` | 总成交量 / 现手 |
 | `amount` / `amount_raw` | 成交额解析值 / 原始值 |
 | `inside_dish` / `outer_disc` | 内盘 / 外盘 |
@@ -122,7 +120,6 @@ print(quote.quote_time)  # 单独读取，例如 15:32:54.786000
 | `open_price` / `high_price` / `low_price` | 开高低                   |
 | `server_time_raw` | 行情时间原始值 |
 | `quote_time` | 已解析的行情时刻，只读属性，类型为 `datetime.time`，例如 `15:32:54.786000`，无效原始值返回 `None` |
-| `quote_datetime(trading_date)` | 方法，传入行情所属日期后返回 `datetime` 或 `None` |
 | `total_hand` / `current_hand`             | 总量 / 现量               |
 | `amount`                                  | 成交额                   |
 | `inside_dish` / `outer_disc`              | 内外盘                   |
@@ -145,7 +142,6 @@ print(quote.quote_time)  # 单独读取，例如 15:32:54.786000
 | --- | --- |
 | `update_time_raw` | 服务端更新时间原始值，使用 `HHMMSS` 编码，也是续期游标 |
 | `quote_time` | 已解析的更新时间，只读属性，类型为 `datetime.time`，例如 `15:32:54`，精度为秒，无效原始值返回 `None` |
-| `quote_datetime(trading_date)` | 方法，传入行情所属日期后返回 `datetime` 或 `None` |
 
 ## KlineSeries / KlineBar
 

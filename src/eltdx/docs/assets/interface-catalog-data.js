@@ -1,7 +1,7 @@
 window.ELTDX_CATALOG = {
   "schema_version": 16,
   "release": {
-    "version": "3.3.10",
+    "version": "3.3.11",
     "status": "stable",
     "backend": "Rust native 7709 protocol and transport engine",
     "python_api": "compatible modular API and dataclasses",
