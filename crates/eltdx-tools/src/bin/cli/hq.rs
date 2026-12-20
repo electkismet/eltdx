@@ -362,7 +362,7 @@ pub(super) fn kline(args: Kline) -> Result<Value> {
                 "last_close_price_milli" => bar.last_close().map(milli),
                 "volume_raw" => bar.volume_word(), "amount_raw" => bar.amount_word(),
                 "volume_wire_value" => bar.volume().source_value().as_f64(),
-                "volume_lots" => bar.volume().value().as_f64(), "amount" => bar.amount().value().as_f64(),
+                "volume_lots" => bar.volume_lots(), "amount" => bar.amount().value().as_f64(),
                 "open_delta_raw" => open - bar.last_close().map_or(0, milli),
                 "close_delta_raw" => close - open, "high_delta_raw" => high - open, "low_delta_raw" => low - open,
                 "up_count" => bar.index_up(), "down_count" => bar.index_down(),
@@ -421,7 +421,8 @@ pub(super) fn minute(args: Minute) -> Result<Value> {
                 object! {
                     "index" => point.index(), "time_label" => label,
                     "time" => datetime(point.time(), false), "price" => point.price().as_f64(),
-                    "price_milli" => milli(point.price()), "volume" => quantity(point.volume()),
+                    "price_milli" => milli(point.price()), "volume" => point.volume_lots(),
+                    "volume_raw" => quantity(point.volume()),
                     "price_field" => Option::<i64>::None, "avg_field" => Option::<i64>::None,
                     "avg_price" => point.average().map(Price::as_f64),
                     "price_raw" => Option::<i64>::None, "avg_raw" => Option::<i64>::None,

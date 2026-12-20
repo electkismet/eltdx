@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中启用 `eltdx = { version = "=3.4.1", features = ["mac"] }`。函数接收已配置的 MAC-EX 客户端。调用方需要配置经验证的登录响应规则，并在使用结束后关闭客户端。
+在 `Cargo.toml` 中启用 `eltdx = { version = "=3.4.2", features = ["mac"] }`。函数接收已配置的 MAC-EX 客户端。调用方需要配置经验证的登录响应规则，并在使用结束后关闭客户端。
 
 客户端的服务器地址与连接步骤见 [连接配置](macex-connection.md)。 证券身份应取自同一服务器的市场和代码。[查看 MAC-EX 商品目录](macex-goods-list.md)。
 
@@ -35,7 +35,7 @@ fn query(client: &MacExClient, id: ExInstrumentId) -> Result<()> {
 
 ## 批量并发查询
 
-以下 `bars_batch` 方法自 3.4.1 起提供。每个工作连接复用现有 MAC-EX 会话和 K 线解析，按配置顺序轮换候选主机。
+以下 `bars_batch` 方法自 3.4.2 起提供。每个工作连接复用现有 MAC-EX 会话和 K 线解析，按配置顺序轮换候选主机。
 
 ```rust
 use std::num::NonZeroUsize;
@@ -72,4 +72,4 @@ fn batch(client: &MacExClient, queries: &[BarsQuery]) -> Result<()> {
 
 每条 `Bar` 的 `time()` 对应周期，`close()` 等方法提供价格及来源信息。
 
-[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.1/eltdx/mac/struct.MacExClient.html#method.bars)
+[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.2/eltdx/mac/struct.MacExClient.html#method.bars)

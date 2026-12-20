@@ -441,8 +441,14 @@ impl KlineBar {
     pub const fn last_close(&self) -> Option<Price> {
         self.last_close
     }
+    /// Intraday indices retain the source field with an unknown quantity unit.
     pub const fn volume(&self) -> Quantity {
         self.volume
+    }
+    /// Validated lots quantity. Intraday index turnover fields return None.
+    pub fn volume_lots(&self) -> Option<f64> {
+        (self.volume.unit() == crate::types::QuantityUnit::Lots)
+            .then(|| self.volume.value().as_f64())
     }
     pub const fn amount(&self) -> Amount {
         self.amount

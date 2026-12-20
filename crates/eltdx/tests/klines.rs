@@ -457,6 +457,7 @@ fn automatic_index_layout_retains_breadth_counts() -> Result<(), Box<dyn std::er
         0x052d => {
             let mut payload = kline_payload(request, &[(2026_0813, 15, 0)]);
             let end = payload.len();
+            payload[end - 12..end - 8].copy_from_slice(&0x4000_0000_u32.to_le_bytes());
             payload[end - 4..end - 2].copy_from_slice(&17_u16.to_le_bytes());
             payload[end - 2..end].copy_from_slice(&23_u16.to_le_bytes());
             payload
@@ -475,6 +476,16 @@ fn automatic_index_layout_retains_breadth_counts() -> Result<(), Box<dyn std::er
     assert_eq!(result.kind(), KlineKind::Index);
     assert_eq!(result.bars().items()[0].index_up(), Some(17));
     assert_eq!(result.bars().items()[0].index_down(), Some(23));
+    assert_eq!(result.bars().items()[0].volume_lots(), Some(2.0));
+    let minutes = client.klines().page(
+        &id("sh000001"),
+        &KlineQuery::new().with_period(KlinePeriod::Min5)?,
+        &OperationOptions::default(),
+    )?;
+    let bar = &minutes.bars().items()[0];
+    assert_eq!(bar.volume_lots(), None);
+    assert_eq!(bar.volume().unit(), eltdx::QuantityUnit::Unknown);
+    assert_eq!(bar.volume().source_value().as_f64(), 2.0);
     client.close()?;
     server.finish()?;
     Ok(())

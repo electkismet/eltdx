@@ -534,12 +534,12 @@ fn charts<'py>(r: &Reader<'py>, command: &Bound<'py, PyAny>, kind: &str) -> PyRe
             let method = r.module.getattr("unpack_from")?;
             let values = exact(
                 method.call1((
-                    "<HffHH",
+                    "<HffI",
                     &r.body,
                     pos,
                     r.format("tick_charts tick[{}][{}]", &[d.clone(), t])?,
                 ))?,
-                5,
+                4,
             )?;
             tick_index = r.calc("iadd", &tick_index, 1)?;
             ticks.append(model!(r,"MacTick","time" => minute_clock(r,&values[0])?,"price" => &values[1],"avg" => &values[2],"vol" => &values[3]))?;

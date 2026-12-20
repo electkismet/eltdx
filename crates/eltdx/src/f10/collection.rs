@@ -169,7 +169,7 @@ pub fn keep_ladder_level<E>(
     Ok(up()? && present()? && positive()?)
 }
 
-pub const ETF_PREFIXES: &[&str] = &["51", "56", "58", "15", "159", "16"];
+pub const ETF_PREFIXES: &[&str] = &["51", "526", "530", "551", "56", "58", "15", "159", "16"];
 pub const BOARD_RECORD_ATTRIBUTES: &[&str] = &[
     "code",
     "dividend_plan",

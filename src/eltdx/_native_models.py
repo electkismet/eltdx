@@ -142,7 +142,7 @@ def _finance_record(value: Any) -> FinanceRecord:
 
 
 def _minute_point(value: Any) -> MinutePoint:
-    fields = list(_tuple(value, "minute point", 14))
+    fields = list(_tuple(value, "minute point", 15))
     fields[2] = _datetime(fields[2])
     return MinutePoint(*fields)
 

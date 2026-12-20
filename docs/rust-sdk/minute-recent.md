@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.1"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.2"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, TdxClient, SecurityId};
@@ -61,7 +61,7 @@ let batch = client.minutes().recent_many(&[id], &query, &options)?;
 | --- | --- | --- |
 | `price().as_f64()` | `price` | 按证券价格精度换算后的成交价。 |
 | `average()` | `avg_price` | 可选均价，使用 `map(|price| price.as_f64())` 读取数值。 |
-| `volume()` | `volume` | 这一分时点的成交量。 |
+| `volume_lots()` | `volume` | 可选的本点成交量，单位手；指数为 `None`。 |
 | `price_field()` | `price_field` | 本点编码的价格整数，第一点为初始值，后续点为相对第一点的增量。 |
 | `avg_field()` | `avg_field` | 本点编码的均价整数，第一点为初始值，后续点为相对第一点的增量。 |
 | `price_raw()` | `price_raw` | 还原后的价格整数，尚未按证券精度换算。 |
@@ -77,4 +77,6 @@ for point in series.points().iter().take(5) {
 }
 ```
 
-[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.1/eltdx/services/struct.MinuteService.html#method.recent)
+[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.2/eltdx/services/struct.MinuteService.html#method.recent)
+
+指数分时的 `volume_lots()` 返回 `None`。`volume()`、`volume_sum()` 保留原始值，单位为 `QuantityUnit::Unknown`。Python 的 `volume_raw` 保留对应原值，`volume`、`volume_sum` 为 `None`。

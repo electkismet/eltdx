@@ -221,7 +221,7 @@ pub(super) fn index(args: Index) -> Result<Value> {
                     .with_all_pages(!args.first_page)
                     .with_page_size(size)?;
                 sdk.index_tracking_products(&query, options)?.rows().iter().filter(|row| {
-                    !args.etf_only || row.code().is_some_and(|code| ["51", "56", "58", "15", "16"].iter().any(|prefix| code.starts_with(prefix)))
+                    !args.etf_only || row.matches_etf_prefix()
                 }).map(|row| Ok(json!({
                     "code": row.code(), "name": row.name(), "full_code": row.full_code(), "market": market(row.market()),
                     "nav": row.nav(), "change_pct": row.change_pct(), "scale_yi": row.scale_yuan().map(|value| rounded(value / 1e8)),

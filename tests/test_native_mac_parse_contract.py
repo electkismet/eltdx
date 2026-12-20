@@ -22,7 +22,7 @@ def _tail():
 
 def _multi(*, count=3, page=2, total=5, dates=(20261113, 20261116, 20261117, 0, 0)):
     body = struct.pack("<H22s5I5fHBHH", 47, b"IFL0", *dates, 1, 2, 3, 4, 5, count, 0, page, total)
-    return body + b"".join(struct.pack("<HffHH", 570 + i, float(i), 2.0, 10 + i, 0)
+    return body + b"".join(struct.pack("<HffI", 570 + i, float(i), 2.0, 10 + i)
                             for i in range(total)) + _tail()
 
 
@@ -124,6 +124,14 @@ def test_native_mac_multiday_ticks_keep_short_oldest_then_full_day_order():
     assert [tick.price for day in result.charts for tick in day.ticks] == [0, 1, 2, 3, 4]
     assert [day.pre_close for day in result.charts] == [1, 2, 3]
     assert result.charts[0].ticks[0].momentum == 0.0
+
+
+@pytest.mark.parametrize("volume", [65535, 65536, 329212, 139499909, 0xFFFFFFFF])
+def test_native_mac_multiday_ticks_keep_full_u32_volume(volume):
+    body = bytearray(_multi())
+    struct.pack_into("<I", body, 71 + 10, volume)
+    result = mac.TickChartsCmd(47, "IFL0").parse_response(bytes(body))
+    assert result.charts[0].ticks[0].vol == volume
 
 
 def test_native_mac_multiday_clamps_count_to_leading_dates_and_page_size():

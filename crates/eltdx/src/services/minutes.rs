@@ -637,6 +637,14 @@ fn project_minutes(
     decoded: &DecodedReply,
     engine: &eltdx_runtime::engine::Engine,
 ) -> Result<(MinuteSeries, ResultMeta)> {
+    let code = normalized_id(id)?;
+    let category =
+        eltdx_protocol::commands::security::classify_security(code.market(), code.number());
+    let volume_unit = if category == eltdx_protocol::commands::security::SecurityCategory::Index {
+        QuantityUnit::Unknown
+    } else {
+        QuantityUnit::Lots
+    };
     let precision = metadata.require_precision(id)?;
     let provenance = precision.provenance();
     let price_scale = u32::from(precision.decimals().max(2));
@@ -663,7 +671,7 @@ fn project_minutes(
                         u32::from(point.index),
                         time,
                         minute_point_price(point, price_scale, provenance)?,
-                        unknown_volume(point.volume),
+                        minute_volume(point.volume, volume_unit),
                         average,
                     )
                     .with_wire_values(
@@ -681,7 +689,7 @@ fn project_minutes(
                 .iter()
                 .map(|point| point.record_range)
                 .collect::<Vec<_>>();
-            let volume = quantity_sum(sum);
+            let volume = minute_volume(sum, volume_unit);
             let source = ServiceSource::from_reply(decoded);
             let meta = result_meta(
                 context,
@@ -718,7 +726,7 @@ fn project_minutes(
                         u32::from(point.index),
                         time,
                         minute_point_price(point, price_scale, provenance)?,
-                        unknown_volume(point.volume),
+                        minute_volume(point.volume, volume_unit),
                         None,
                     )
                     .with_wire_values(
@@ -761,7 +769,7 @@ fn project_minutes(
                         u32::from(point.index),
                         time,
                         minute_point_price(point, price_scale, provenance)?,
-                        unknown_volume(point.volume),
+                        minute_volume(point.volume, volume_unit),
                         average,
                     )
                     .with_wire_values(
@@ -816,7 +824,7 @@ fn project_minutes(
         previous_close,
         open,
         points,
-        quantity_sum(volume_sum),
+        minute_volume(volume_sum, volume_unit),
         meta.clone(),
     );
     Ok((series, meta))
@@ -936,16 +944,12 @@ fn minute_point_price(
     Ok(scaled_price(raw, scale, provenance))
 }
 
-fn unknown_volume(value: i64) -> Quantity {
+fn minute_volume(value: i64, unit: QuantityUnit) -> Quantity {
     Quantity::with_provenance(
         NumericValue::ScaledInteger { value, scale: 0 },
-        QuantityUnit::Unknown,
+        unit,
         ValueProvenance::WireRule,
     )
-}
-
-fn quantity_sum(value: i64) -> Quantity {
-    unknown_volume(value)
 }
 
 fn validate_minute_volume(value: i64) -> Result<()> {

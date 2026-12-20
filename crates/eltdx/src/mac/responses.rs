@@ -115,6 +115,8 @@ impl Tick {
     pub fn momentum(&self) -> Option<&NativeNumber<WireFloat>> {
         self.momentum.as_ref()
     }
+    /// Legacy raw accessor for the upper 16 bits of multi-day tick volume.
+    /// Single-day ticks return `None`. Use `vol()` for the complete value.
     pub const fn reserved(&self) -> Option<u16> {
         self.reserved
     }

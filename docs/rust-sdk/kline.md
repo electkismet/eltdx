@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.1"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.2"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, SecurityId, TdxClient};
@@ -81,7 +81,13 @@ for bar in series.bars().items().iter().take(5) {
 }
 ```
 
-[查看 K 线方法和类型](https://electkismet.github.io/eltdx/rust-api/3.4.1/eltdx/services/struct.KlineService.html)
+[查看 K 线方法和类型](https://electkismet.github.io/eltdx/rust-api/3.4.2/eltdx/services/struct.KlineService.html)
+
+## 成交量口径
+
+`bar.volume_lots()` 返回 `Option<f64>`，单位手。股票按股数换算，可转债和指数日线及更长周期直接使用回包中的手数。指数分钟线返回 `None`。
+
+`bar.volume()` 在指数分钟线上保留原始解码值，单位为 `QuantityUnit::Unknown`。读取 `volume().value()` 前应检查单位。金额使用 `amount()`；原始数量字通过 `volume_word()` 读取。
 
 ## 出错与关闭
 

@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中添加 `eltdx = "=3.4.1"`。
+在 `Cargo.toml` 中添加 `eltdx = "=3.4.2"`。
 
 ```rust
 use eltdx::{OperationOptions, Result, SecurityId, TdxClient, TradingDate};
@@ -58,7 +58,7 @@ let batch = client.minutes().history_many(&[id], date, &options)?;
 | Rust 方法 | Python 字段 | 含义 |
 | --- | --- | --- |
 | `price().as_f64()` | `price` | 按证券价格精度换算后的成交价。 |
-| `volume()` | `volume` | 这一分时点的成交量。 |
+| `volume_lots()` | `volume` | 可选的本点成交量，单位手；指数为 `None`。 |
 | `average()` | `avg_price` | 历史回包没有确认的均价字段，返回 `None`。 |
 | `price_raw()` | `price_raw` | 累加后的价格整数，尚未按证券精度换算。 |
 | `price_delta_raw()` | `price_delta_raw` | 本点的原始价格增量。 |
@@ -74,7 +74,11 @@ for point in series.points().iter().take(5) {
 }
 ```
 
-[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.1/eltdx/services/struct.MinuteService.html#method.history)
+[查看方法和返回类型](https://electkismet.github.io/eltdx/rust-api/3.4.2/eltdx/services/struct.MinuteService.html#method.history)
+
+## 成交量口径
+
+`point.volume_lots()` 返回 `Option<f64>`，单位手。指数分时返回 `None`，其 `volume()` 和 `volume_sum()` 保留原始数值，单位为 `QuantityUnit::Unknown`。这些原值可能是金额口径。Python 对应的 `volume`、`volume_sum` 返回 `None`，`volume_raw` 保留服务端原值。
 
 ## 出错与关闭
 

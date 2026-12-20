@@ -19,7 +19,7 @@ jobs:
     name: Build documentation site
     runs-on: ubuntu-latest
     env:
-      ELTDX_RUST_VERSION: 3.4.1
+      ELTDX_RUST_VERSION: 3.4.2
 
     steps:
       - name: Checkout

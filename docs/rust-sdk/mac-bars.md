@@ -13,7 +13,7 @@ hide:
 
 ## 示例
 
-在 `Cargo.toml` 中启用 `eltdx = { version = "=3.4.1", features = ["mac"] }`。示例接收已配置的 MAC 客户端和证券身份，调用方使用完毕后关闭客户端。
+在 `Cargo.toml` 中启用 `eltdx = { version = "=3.4.2", features = ["mac"] }`。示例接收已配置的 MAC 客户端和证券身份，调用方使用完毕后关闭客户端。
 
 客户端的服务器地址与连接步骤见 [连接配置](mac-connection.md)。 证券身份应取自同一服务器的市场和代码。[查看 MAC 商品目录](mac-get-goods-list.md)。
 
@@ -43,4 +43,6 @@ fn query(client: &MacClient, id: MacInstrumentId) -> Result<()> {
 
 通过 `time()` 和 `open()`、`high()`、`low()`、`close()` 读取时间与价格。需要区分原始和调整后的价格时，检查返回价格对象的来源。
 
-[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.1/eltdx/mac/struct.MacClient.html#method.bars)
+`bar.volume().value()` 保留服务端原值。联网交叉核对中，普通股票分钟 K 线样本按股计。上证指数、深证成指、沪深 300 的日线按手计，1 分钟和 5 分钟 K 线的 `volume()` 对应 `amount() / 100`，无法据此得到真实分钟成交量。
+
+[查看方法与类型](https://electkismet.github.io/eltdx/rust-api/3.4.2/eltdx/mac/struct.MacClient.html#method.bars)

@@ -123,121 +123,153 @@ class _QuoteSubscriber:
 
 
 class _QuoteHub:
-    """Fan out native 0x0547 push records to WebSocket subscribers."""
+    """Share one SDK subscription and fan out updates on the event loop."""
 
     def __init__(self, client: TdxClient) -> None:
         self._client = client
         self._subscribers: dict[str, _QuoteSubscriber] = {}
         self._lock = asyncio.Lock()
         self._pump_task: asyncio.Task[None] | None = None
+        self._subscription: Any = None
+        self._active_codes: tuple[str, ...] = ()
+        self._records: dict[str, Any] = {}
+        self._updates: list[Any] = []
+
+    async def _worker(self, function, *args, **kwargs):
+        # Cancellation must wait for the worker before releasing the lock and
+        # closing or replacing its pinned subscription connections.
+        task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            with contextlib.suppress(Exception):
+                await task
+            raise
+
+    def _activate(self, codes):
+        subscription = self._client.quotes.subscribe(codes, self._updates.append)
+        try:
+            page = subscription.activate()
+        except BaseException:
+            subscription.close()
+            raise
+        self._subscription = subscription
+        self._active_codes = tuple(codes)
+        self._records = {record.full_code: record for record in page.records}
+
+    def _replace_subscription(self, codes):
+        previous = self._active_codes
+        if self._subscription is not None:
+            self._subscription.close()
+        self._subscription = None
+        self._active_codes = ()
+        self._updates.clear()
+        if not codes:
+            self._records.clear()
+            return
+        try:
+            self._activate(codes)
+            if previous:
+                self._updates.extend(self._records.values())
+        except Exception:
+            # A failed new request must preserve existing WebSocket subscribers.
+            if previous:
+                self._activate(previous)
+            raise
 
     async def subscribe(
         self, session: _WebSocketSession, codes: Sequence[str]
     ) -> tuple[str, Any]:
-        normalized = _normalize_codes(
-            codes, maximum=_MAX_QUOTE_SUBSCRIPTION_CODES
-        )
-        # Establish the 0x0547 baseline before registering the subscription.
-        # The returned page is useful to the caller immediately; subsequent
-        # updates arrive as quote events.
-        baseline = await asyncio.to_thread(self._client.quotes.get_depth, normalized)
+        from .models.quote import QuoteRefreshPage
+
+        normalized = _normalize_codes(codes, maximum=_MAX_QUOTE_SUBSCRIPTION_CODES)
         subscription_id = uuid.uuid4().hex
-        subscriber = _QuoteSubscriber(
-            subscription_id=subscription_id,
-            session=session,
-            codes=frozenset(normalized),
-        )
         async with self._lock:
-            self._subscribers[subscription_id] = subscriber
+            combined = tuple(dict.fromkeys((*self._active_codes, *normalized)))
+            transport = getattr(self._client.quotes, "_transport", None)
+            capacity = getattr(transport, "pool_size", 1)
+            if len(combined) > capacity * 100:
+                raise GatewayRequestError("quote subscriptions exceed available pool slots")
+            if self._subscription is None or combined != self._active_codes:
+                previous = self._active_codes
+                try:
+                    await self._worker(self._replace_subscription, combined)
+                except asyncio.CancelledError:
+                    await self._worker(self._replace_subscription, previous)
+                    raise
+            baseline = QuoteRefreshPage(
+                tuple(normalized),
+                tuple(self._records[code] for code in normalized if code in self._records),
+                b"",
+            )
+            self._subscribers[subscription_id] = _QuoteSubscriber(
+                subscription_id, session, frozenset(normalized)
+            )
             if self._pump_task is None or self._pump_task.done():
-                self._pump_task = asyncio.create_task(
-                    self._pump(), name="eltdx-quote-pump"
-                )
+                self._pump_task = asyncio.create_task(self._pump(), name="eltdx-quote-pump")
         return subscription_id, baseline
 
     async def unsubscribe(self, subscription_id: str) -> bool:
         async with self._lock:
             removed = self._subscribers.pop(subscription_id, None) is not None
-            should_stop = not self._subscribers
-            task = self._pump_task if should_stop else None
-            if should_stop:
-                self._pump_task = None
-        if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            remaining = tuple(dict.fromkeys(
+                code for sub in self._subscribers.values() for code in sorted(sub.codes)
+            ))
+            if removed and set(remaining) != set(self._active_codes):
+                try:
+                    await self._worker(self._replace_subscription, remaining)
+                except Exception:
+                    # Restoration keeps the surviving subscriptions running.
+                    LOGGER.exception("failed to shrink quote subscription")
         return removed
 
     async def remove_session(self, session: _WebSocketSession) -> None:
         async with self._lock:
-            ids = [
-                subscription_id
-                for subscription_id, subscriber in self._subscribers.items()
-                if subscriber.session is session
-            ]
+            ids = [key for key, sub in self._subscribers.items() if sub.session is session]
         for subscription_id in ids:
             await self.unsubscribe(subscription_id)
 
     async def close(self) -> None:
         async with self._lock:
             self._subscribers.clear()
+            await self._worker(self._replace_subscription, ())
             task = self._pump_task
             self._pump_task = None
         if task is not None:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            await task
 
     async def _pump(self) -> None:
         while True:
+            delay = 0.01
             async with self._lock:
                 if not self._subscribers:
                     return
-                subscribers = tuple(self._subscribers.values())
-
-            try:
-                frame = await asyncio.to_thread(
-                    self._client.quotes.poll_push,
-                    timeout=0.5,
-                    parse=True,
-                )
-            except Exception as exc:  # keep other subscriptions alive
-                LOGGER.warning("eltdx quote push poll failed: %s", exc)
-                for subscriber in subscribers:
-                    subscriber.session.send_event_nowait(
-                        {
-                            "event": "error",
-                            "subscription_id": subscriber.subscription_id,
-                            "error": {
-                                "type": type(exc).__name__,
-                                "message": str(exc),
-                            },
-                        }
-                    )
-                await asyncio.sleep(0.1)
-                continue
-
-            if frame is None:
-                # Some test/custom transports return immediately instead of
-                # honoring the timeout. Avoid a busy loop in that case.
-                await asyncio.sleep(0.01)
-                continue
-            records = tuple(getattr(frame, "records", ()) or ())
-            if not records:
-                continue
-            for record in records:
-                full_code = getattr(record, "full_code", None)
-                if not isinstance(full_code, str):
-                    continue
-                for subscriber in subscribers:
-                    if full_code in subscriber.codes:
-                        subscriber.session.send_event_nowait(
-                            {
-                                "event": "quote",
-                                "subscription_id": subscriber.subscription_id,
+                try:
+                    if self._subscription is None:
+                        codes = tuple(dict.fromkeys(
+                            code for sub in self._subscribers.values() for code in sorted(sub.codes)
+                        ))
+                        await self._worker(self._replace_subscription, codes)
+                    await self._worker(self._subscription.run_once, timeout=0.5)
+                except Exception as exc:
+                    delay = 0.1
+                    LOGGER.warning("eltdx quote subscription failed: %s", exc)
+                    for subscriber in self._subscribers.values():
+                        subscriber.session.send_event_nowait({
+                            "event": "error", "subscription_id": subscriber.subscription_id,
+                            "error": {"type": type(exc).__name__, "message": str(exc)},
+                        })
+                records = tuple(self._updates)
+                self._updates.clear()
+                for record in records:
+                    self._records[record.full_code] = record
+                    for subscriber in self._subscribers.values():
+                        if record.full_code in subscriber.codes:
+                            subscriber.session.send_event_nowait({
+                                "event": "quote", "subscription_id": subscriber.subscription_id,
                                 "data": _jsonable(record),
-                            }
-                        )
+                            })
+            await asyncio.sleep(delay)
 
 
 class _Gateway:

@@ -230,7 +230,7 @@ pub fn tick_charts(body: &[u8]) -> Result<MultiTickChart> {
                 time: minutes(raw)?,
                 price: view.number(offset + 2)?,
                 avg: view.number(offset + 6)?,
-                vol: NativeNumber::unknown(u32::from(view.u16(offset + 10)?)),
+                vol: NativeNumber::unknown(view.u32(offset + 10)?),
                 momentum: None,
                 reserved: Some(view.u16(offset + 12)?),
             });

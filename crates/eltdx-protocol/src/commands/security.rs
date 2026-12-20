@@ -266,8 +266,8 @@ fn classify_security_details(market: Market, code: &str) -> (SecurityCategory, &
     }
     if (market == Market::Shanghai
         && [
-            "510", "511", "512", "513", "515", "516", "517", "518", "520", "560", "561", "562",
-            "563", "588",
+            "510", "511", "512", "513", "515", "516", "517", "518", "520", "526", "530", "551",
+            "560", "561", "562", "563", "581", "588", "589",
         ]
         .iter()
         .any(|value| prefix(value)))
@@ -464,5 +464,23 @@ mod tests {
     #[test]
     fn rejects_truncated_security_records() {
         assert!(parse_security_list_payload(&[1, 0, b'0'], Market::Shenzhen).is_err());
+    }
+
+    #[test]
+    fn classifies_new_sse_etf_ranges() {
+        for code in ["526000", "530000", "551000", "581000", "589000"] {
+            assert_eq!(
+                classify_security(Market::Shanghai, code),
+                SecurityCategory::Etf
+            );
+        }
+        assert_ne!(
+            classify_security(Market::Shanghai, "501000"),
+            SecurityCategory::Etf
+        );
+        assert_ne!(
+            classify_security(Market::Shenzhen, "589000"),
+            SecurityCategory::Etf
+        );
     }
 }

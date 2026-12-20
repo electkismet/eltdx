@@ -198,7 +198,7 @@ fn bars(client: &TdxClient, params: Value) -> Result<Value> {
                 "high": bar.high().as_f64(), "low": bar.low().as_f64(), "open_price_milli": open, "close_price_milli": close,
                 "high_price_milli": high, "low_price_milli": low, "last_close_price_milli": bar.last_close().map(milli),
                 "volume_raw": bar.volume_word(), "amount_raw": bar.amount_word(), "volume_wire_value": bar.volume().source_value().as_f64(),
-                "volume_lots": bar.volume().value().as_f64(), "amount": bar.amount().value().as_f64(),
+                "volume_lots": bar.volume_lots(), "amount": bar.amount().value().as_f64(),
                 "open_delta_raw": open - bar.last_close().map_or(0, milli), "close_delta_raw": close - open,
                 "high_delta_raw": high - open, "low_delta_raw": low - open, "up_count": bar.index_up(),
                 "down_count": bar.index_down(), "record_hex": record(series.meta(), index)})
@@ -243,7 +243,8 @@ fn minutes(client: &TdxClient, method: &str, params: Value) -> Result<Value> {
         return by_code(code.is_string(), &batch, |series| {
             let points = series.points().iter().enumerate().map(|(index, point)| json!({
                 "index": point.index(), "time_label": time_label(point.time()), "time": event_time(point.time()),
-                "price": point.price().as_f64(), "price_milli": milli(point.price()), "volume": point.volume().value().as_f64(),
+                "price": point.price().as_f64(), "price_milli": milli(point.price()), "volume": point.volume_lots(),
+                "volume_raw": point.volume().source_value().as_f64(),
                 "avg_price": point.average().map(Price::as_f64), "price_field": null, "avg_field": null,
                 "price_raw": null, "avg_raw": null, "price_delta_raw": null, "aux_delta_raw": null,
                 "record_hex": record(series.meta(), index),

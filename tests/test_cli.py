@@ -14,6 +14,21 @@ from eltdx.mac import Adjust, Period
 from eltdx.offline import DailyBar, write_daily_bar
 
 
+def test_index_etf_filter_includes_new_sse_ranges(monkeypatch):
+    codes = ['526000', '530000', '551000', '581000', '589000', '600000']
+    rows = [{'code': code} for code in codes]
+    client = SimpleNamespace(index_tracking_products=lambda *args, **kwargs: rows)
+    monkeypatch.setattr(cli, '_f10_client', lambda args: client)
+    monkeypatch.setattr(cli, '_index_product_rows', lambda table: table)
+    captured = []
+    monkeypatch.setattr(cli, 'emit', lambda args, values: captured.extend(values) or 0)
+    args = SimpleNamespace(
+        code='000300', action='etfs', first_page=False, page_size=100, etf_only=True,
+    )
+    assert cli.cmd_index(args) == 0
+    assert [row['code'] for row in captured] == codes[:-1]
+
+
 # ── 参数解析辅助函数 ────────────────────────────────────────────────────
 
 

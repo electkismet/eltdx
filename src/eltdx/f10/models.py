@@ -406,7 +406,7 @@ class IndexTrackingTable:
 
     @property
     def etfs(self) -> tuple[IndexTrackingProduct, ...]:
-        """按代码号段粗筛交易所内 ETF（51/56/58/15/16/159 开头）。"""
+        """按代码号段粗筛交易所内基金，包含 526/530/551 等新号段。"""
 
         from eltdx._native_abi import load_native
 

@@ -111,7 +111,7 @@ pub struct KlineBar {
     pub volume_raw: u32,
     pub amount_raw: u32,
     pub volume_wire_value: f64,
-    pub volume_lots: f64,
+    pub volume_lots: Option<f64>,
     pub amount: f64,
     pub open_delta_raw: i64,
     pub close_delta_raw: i64,
@@ -244,10 +244,14 @@ fn parse_klines_payload_body(
             volume_raw,
             amount_raw,
             volume_wire_value,
-            volume_lots: if request.code.is_convertible_bond() {
-                volume_wire_value
+            volume_lots: if request.kind == KlineKind::Index {
+                // Intraday index records carry an amount-based field. Only
+                // daily and longer periods have a validated lots quantity.
+                matches!(request.period.raw, 4 | 5 | 6 | 9 | 10 | 11).then_some(volume_wire_value)
+            } else if request.code.is_convertible_bond() {
+                Some(volume_wire_value)
             } else {
-                volume_wire_value / 100.0
+                Some(volume_wire_value / 100.0)
             },
             amount: get_volume(amount_raw),
             open_delta_raw,
@@ -391,7 +395,7 @@ mod convertible_tests {
             assert_eq!(result.bars[0].volume_wire_value, 2.0);
             assert_eq!(
                 result.bars[0].volume_lots,
-                if code == "sz000001" { 0.02 } else { 2.0 }
+                Some(if code == "sz000001" { 0.02 } else { 2.0 })
             );
         }
         Ok(())

@@ -1861,6 +1861,13 @@ def test_f10_model_etf_prefixes_keep_original_rows():
     assert table.etfs[0] is rows[0]
 
 
+def test_f10_model_etf_prefixes_include_new_sse_ranges():
+    from eltdx.f10 import models
+
+    rows = tuple(SimpleNamespace(code=code) for code in ('526000', '530000', '551000', '581000', '589000'))
+    assert models.IndexTrackingTable('index', len(rows), rows).etfs == rows
+
+
 def test_f10_ladder_model_retains_merged_ranges_day_order_and_rates_above_one():
     from eltdx.f10 import models
 

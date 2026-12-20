@@ -6,7 +6,7 @@ import importlib
 from types import ModuleType
 
 
-EXPECTED_NATIVE_ABI_VERSION = 1
+EXPECTED_NATIVE_ABI_VERSION = 2
 
 
 def load_native() -> ModuleType:

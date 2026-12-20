@@ -387,7 +387,12 @@ fn finance_record<'py>(py: Python<'py>, value: &FinanceRecord, include_raw: bool
     tuple(py, fields)
 }
 
-fn minute_point<'py>(py: Python<'py>, value: &MinutePoint, include_raw: bool) -> PyResult<Obj> {
+fn minute_point<'py>(
+    py: Python<'py>,
+    value: &MinutePoint,
+    include_raw: bool,
+    is_index: bool,
+) -> PyResult<Obj> {
     tuple(
         py,
         vec![
@@ -396,7 +401,7 @@ fn minute_point<'py>(py: Python<'py>, value: &MinutePoint, include_raw: bool) ->
             datetime(py, value.time)?,
             any(py, value.price)?,
             any(py, value.price_milli)?,
-            any(py, value.volume)?,
+            any(py, (!is_index).then_some(value.volume))?,
             value
                 .price_field
                 .map_or_else(|| Ok(none(py)), |v| any(py, v))?,
@@ -417,6 +422,7 @@ fn minute_point<'py>(py: Python<'py>, value: &MinutePoint, include_raw: bool) ->
                 .aux_delta_raw
                 .map_or_else(|| Ok(none(py)), |v| any(py, v))?,
             record_hex(py, include_raw, &value.record_hex),
+            any(py, value.volume)?,
         ],
     )
 }
@@ -432,12 +438,16 @@ fn minute_series<'py, R>(
     trading_date: Option<DateParts>,
     date_selector_raw: Option<u32>,
 ) -> PyResult<Obj> {
+    let market =
+        Market::normalize(exchange).map_err(|error| PyValueError::new_err(error.to_string()))?;
+    let is_index = eltdx_protocol::commands::security::classify_security(market, code)
+        == eltdx_protocol::commands::security::SecurityCategory::Index;
     let points = tuple(
         py,
         value
             .points
             .iter()
-            .map(|p| minute_point(py, p, include_raw))
+            .map(|p| minute_point(py, p, include_raw, is_index))
             .collect::<PyResult<Vec<_>>>()?,
     )?;
     tuple(

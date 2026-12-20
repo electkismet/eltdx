@@ -62,7 +62,7 @@ EXPECTED_MODEL_FIELDS = {
     "SecurityCode": 15,
     "SpecialLimitRecord": 7,
     "SpecialLimitPage": 3,
-    "MinutePoint": 14,
+    "MinutePoint": 15,
     "MinuteSeries": 10,
     "MinuteAuxPoint": 10,
     "MinuteAuxSeries": 7,

@@ -146,6 +146,7 @@ fn multi_day_chart_assigns_short_first_day_without_cross_day_shift() {
     );
     assert_eq!(result.days()[1].ticks()[0].time().clock(), Some((9, 31, 0)));
     assert_eq!(result.days()[1].ticks()[1].reserved(), Some(102));
+    assert_eq!(*result.days()[1].ticks()[1].vol().value(), 6_684_684);
     assert!(result.days()[0].ticks()[0].momentum().is_none());
     let mut damaged = bytes.clone();
     word(&mut damaged, 67, 0);

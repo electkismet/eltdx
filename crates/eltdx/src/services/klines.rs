@@ -1150,11 +1150,27 @@ fn project_bar(
             ValueProvenance::WireRule,
         )
     };
-    let volume = Quantity::with_provenance(
-        NumericValue::F64(row.volume_lots),
-        QuantityUnit::Lots,
-        ValueProvenance::WireRule,
-    );
+    let volume = match row.volume_lots {
+        Some(lots) if lots == row.volume_wire_value => Quantity::with_provenance(
+            NumericValue::F64(lots),
+            QuantityUnit::Lots,
+            ValueProvenance::WireRule,
+        ),
+        Some(_) => Quantity::with_provenance(
+            NumericValue::F64(row.volume_wire_value),
+            QuantityUnit::Shares,
+            ValueProvenance::WireRule,
+        )
+        .shares_as_decimal_lots(
+            std::num::NonZeroU32::new(100)
+                .ok_or_else(|| Error::new(ErrorKind::Protocol, "invalid shares per lot"))?,
+        )?,
+        None => Quantity::with_provenance(
+            NumericValue::F64(row.volume_wire_value),
+            QuantityUnit::Unknown,
+            ValueProvenance::WireRule,
+        ),
+    };
     let amount = Amount::with_provenance(
         NumericValue::F64(row.amount),
         AmountUnit::Unknown,

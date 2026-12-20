@@ -21,7 +21,7 @@ class KlineBar:
     volume_raw: int
     amount_raw: int
     volume_wire_value: float
-    volume_lots: float
+    volume_lots: float | None
     amount: float
     open_delta_raw: int
     close_delta_raw: int

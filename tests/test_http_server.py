@@ -72,16 +72,33 @@ def test_websocket_quote_subscription_sends_initial_and_native_update() -> None:
     class Quotes:
         def __init__(self) -> None:
             self.pushes: queue.Queue[Page] = queue.Queue()
+            self.subscriptions = []
 
-        def get_depth(self, codes):
-            return {"requested_codes": codes, "records": []}
+        def subscribe(self, codes, callback):
+            owner = self
 
-        def poll_push(self, *, timeout=0.0, parse=False):
-            assert parse is True
-            try:
-                return self.pushes.get(timeout=timeout)
-            except queue.Empty:
-                return None
+            class Subscription:
+                closed = False
+
+                def activate(self):
+                    return Page(tuple(Record(code, 1.0) for code in codes))
+
+                def run_once(self, *, timeout):
+                    try:
+                        page = owner.pushes.get(timeout=timeout)
+                    except queue.Empty:
+                        return 0
+                    for record in page.records:
+                        if record.full_code in codes:
+                            callback(record)
+                    return len(page.records)
+
+                def close(self):
+                    self.closed = True
+
+            subscription = Subscription()
+            self.subscriptions.append(subscription)
+            return subscription
 
     class Client:
         def __init__(self) -> None:
@@ -125,3 +142,76 @@ def test_websocket_quote_subscription_sends_initial_and_native_update() -> None:
                 "subscription_id": subscription_id,
                 "removed": True,
             }
+    assert runtime_client.quotes.subscriptions
+    assert all(sub.closed for sub in runtime_client.quotes.subscriptions)
+
+
+def test_quote_hub_shares_overlapping_subscriptions_and_restores_after_failure():
+    import asyncio
+    from types import SimpleNamespace
+
+    from eltdx.http_server import _QuoteHub, _WebSocketSession
+
+    @dataclass(frozen=True)
+    class Record:
+        full_code: str
+        last_price: float = 12.34
+
+    class Subscription:
+        def __init__(self, codes, callback):
+            self.codes = tuple(codes)
+            self.callback = callback
+            self.closed = False
+            self.emit = False
+
+        def activate(self):
+            if 'sh600001' in self.codes:
+                raise RuntimeError('activation failed')
+            return SimpleNamespace(records=tuple(
+                Record(code) for code in self.codes
+            ))
+
+        def run_once(self, *, timeout):
+            if self.emit:
+                self.emit = False
+                self.callback(Record('sz000001'))
+            return 0
+
+        def close(self):
+            self.closed = True
+
+    class Quotes:
+        def __init__(self):
+            self.subscriptions = []
+
+        def subscribe(self, codes, callback):
+            subscription = Subscription(codes, callback)
+            self.subscriptions.append(subscription)
+            return subscription
+
+    async def scenario():
+        quotes = Quotes()
+        hub = _QuoteHub(SimpleNamespace(quotes=quotes))
+        first = _WebSocketSession(None)
+        second = _WebSocketSession(None)
+        first_id, _ = await hub.subscribe(first, ['sz000001'])
+        second_id, _ = await hub.subscribe(second, ['sz000001'])
+        assert len(quotes.subscriptions) == 1
+        quotes.subscriptions[0].emit = True
+        await asyncio.wait_for(first.ready.wait(), timeout=2)
+        await asyncio.wait_for(second.ready.wait(), timeout=2)
+        assert first.events[-1]['subscription_id'] == first_id
+        assert second.events[-1]['subscription_id'] == second_id
+        with pytest.raises(RuntimeError, match='activation failed'):
+            await hub.subscribe(second, ['sh600001'])
+        assert hub._active_codes == ('sz000001',)
+        assert quotes.subscriptions[1].closed
+        assert not quotes.subscriptions[-1].closed
+        assert await hub.unsubscribe(first_id)
+        assert not quotes.subscriptions[-1].closed
+        await hub.remove_session(second)
+        assert not await hub.unsubscribe(second_id)
+        assert all(sub.closed for sub in quotes.subscriptions)
+        await hub.close()
+
+    asyncio.run(scenario())

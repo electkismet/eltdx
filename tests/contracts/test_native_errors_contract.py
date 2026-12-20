@@ -28,7 +28,7 @@ def test_native_abi_is_explicit_and_fail_fast() -> None:
         and isinstance(node.targets[0], ast.Name)
         and isinstance(node.value, ast.Constant)
     }
-    assert assignments["EXPECTED_NATIVE_ABI_VERSION"] == 1
+    assert assignments["EXPECTED_NATIVE_ABI_VERSION"] == 2
     assert "require_native_abi(native)" in source
     assert "raise ImportError" in source
 

@@ -167,7 +167,7 @@ fn parse_delisted_klines_payload_body(
             volume_raw,
             amount_raw,
             volume_wire_value: f64::from(volume_raw),
-            volume_lots: f64::from(volume_raw) / 100.0,
+            volume_lots: Some(f64::from(volume_raw) / 100.0),
             amount: get_volume(amount_raw),
             open_delta_raw,
             close_delta_raw,

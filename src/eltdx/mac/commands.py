@@ -187,7 +187,7 @@ class TickChartsCmd(BaseCommand[MacMultiTickChart]):
 
     MSG_ID = 0x123E
     _TICK_OFFSET = 71
-    _TICK_SIZE = struct.calcsize("<HffHH")
+    _TICK_SIZE = struct.calcsize("<HffI")
     _TAIL_FMT = "<44sBHf5x2I5ffIf12s2fI"
     _TAIL_SIZE = struct.calcsize(_TAIL_FMT)
     #: 协议里日期 / 昨收固定各 5 个槽位，``days`` 不得超过它。

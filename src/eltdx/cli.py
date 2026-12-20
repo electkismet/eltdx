@@ -836,7 +836,7 @@ def cmd_index(args: argparse.Namespace) -> int:
     )
     rows = _index_product_rows(table)
     if args.etf_only:
-        rows = [row for row in rows if str(row["code"]).startswith(("51", "56", "58", "15", "159", "16"))]
+        rows = [row for row in rows if str(row["code"]).startswith(("51", "526", "530", "551", "56", "58", "15", "159", "16"))]
     return emit(args, rows)
 
 

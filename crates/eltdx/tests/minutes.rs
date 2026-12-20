@@ -290,7 +290,7 @@ fn minute_wire_families_keep_their_time_and_average_semantics(
         today.points()[0].average().expect("today average").as_f64(),
         0.0012
     );
-    assert_eq!(today.points()[0].volume().unit(), QuantityUnit::Unknown);
+    assert_eq!(today.points()[0].volume().unit(), QuantityUnit::Lots);
     assert_eq!(today.volume_sum().value().as_f64(), 3.0);
 
     let history = client
@@ -542,6 +542,52 @@ fn sparkline_rejects_sample_count_that_exceeds_payload() -> Result<(), Box<dyn s
         )
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Protocol);
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
+fn index_minute_amount_fields_have_no_lots_quantity() -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start(|request| match request.msg_type {
+        0x044d if directory_offset(request) == 0 => directory(&[("000001", 2)]),
+        0x044d => directory(&[]),
+        0x0537 => vec![1, 0, 0, 0, 10, 12, 3],
+        0x0fb4 => {
+            let mut payload = vec![1, 0];
+            payload.extend_from_slice(&10.0_f32.to_le_bytes());
+            payload.extend_from_slice(&[10, 20, 5]);
+            payload
+        }
+        0x0feb => {
+            let mut payload = vec![1, 0];
+            payload.extend_from_slice(&10.0_f32.to_le_bytes());
+            payload.extend_from_slice(&11.0_f32.to_le_bytes());
+            payload.extend_from_slice(&[10, 12, 5]);
+            payload
+        }
+        _ => panic!("unexpected command 0x{:04x}", request.msg_type),
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let id = id("sh000001");
+    let date = TradingDate::new(2026, 11, 15)?;
+    let options = OperationOptions::default();
+    for series in [
+        client.minutes().today(&id, &options)?,
+        client.minutes().history(&id, date, &options)?,
+        client.minutes().recent(
+            &id,
+            &MinuteQuery::new().with_date(MarketDateChoice::Date(date))?,
+            &options,
+        )?,
+    ] {
+        assert_eq!(series.points()[0].volume_lots(), None);
+        assert_eq!(series.points()[0].volume().unit(), QuantityUnit::Unknown);
+        assert_eq!(series.volume_sum().unit(), QuantityUnit::Unknown);
+    }
     client.close()?;
     server.finish()?;
     Ok(())

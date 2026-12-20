@@ -279,3 +279,39 @@ def test_convertible_kline_volume_lots_are_bond_lots_not_stock_hundreds(code, pe
     assert series.raw_payload == payload and bond.record_hex
     stock = parse_command_response(0x052D, frame, dict(request, code='sz000001')).bars[0]
     assert stock.volume_wire_value == 2 and stock.volume_lots == .02
+
+
+@pytest.mark.parametrize('period', ['day', 'week', 'month', '1m', '5m', '15m', '2m'])
+def test_index_kline_volume_units(period):
+    import struct
+    from eltdx.protocol.commands.codec import parse_command_response
+    from eltdx.protocol.frame import ResponseFrame
+    daily = period in {'day', 'week', 'month'}
+    time_bytes = (struct.pack('<I', 20261027) if daily else
+                  struct.pack('<HH', ((2026 - 2004) << 11) + 1027, 571))
+    payload = (struct.pack('<H', 1) + time_bytes +
+               b''.join(_signed_wire_integer(v) for v in [3600000, 0, 0, 0]) +
+               struct.pack('<IIHH', 0x40000000, 0, 100, 20))
+    frame = ResponseFrame(0, 1, 0x052D, len(payload), len(payload), payload, b'')
+    bar = parse_command_response(0x052D, frame, {
+        'code': 'sh000001', 'period': period, 'count': 1, 'kind': 'index',
+    }).bars[0]
+    assert bar.volume_wire_value == 2
+    assert bar.volume_lots == (2 if daily else None)
+
+
+@pytest.mark.parametrize('code', ['sh000001', 'sz399001', 'sh000300'])
+def test_index_minute_amount_is_not_exposed_as_volume(code):
+    import struct
+    from eltdx.protocol.commands.codec import parse_command_response
+    from eltdx.protocol.frame import ResponseFrame
+    payload = struct.pack('<Hf', 1, 3600.0) + b''.join(
+        _signed_wire_integer(v) for v in [3600000, 0, 10]
+    )
+    frame = ResponseFrame(0, 1, 0x0FB4, len(payload), len(payload), payload, b'')
+    series = parse_command_response(0x0FB4, frame, {
+        'code': code, 'trading_date': '20261027',
+    })
+    assert series.points[0].volume is None
+    assert series.points[0].volume_raw == 10
+    assert series.volume_sum is None

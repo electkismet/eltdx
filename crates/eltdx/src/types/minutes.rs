@@ -169,8 +169,14 @@ impl MinutePoint {
     pub const fn price(&self) -> Price {
         self.price
     }
+    /// Index points retain the amount-based source field with Unknown units.
     pub const fn volume(&self) -> Quantity {
         self.volume
+    }
+    /// Validated lots quantity. Index points return None.
+    pub fn volume_lots(&self) -> Option<f64> {
+        (self.volume.unit() == crate::types::QuantityUnit::Lots)
+            .then(|| self.volume.value().as_f64())
     }
     pub const fn average(&self) -> Option<Price> {
         self.average

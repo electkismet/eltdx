@@ -13,7 +13,7 @@ class MinutePoint:
     time: datetime | None
     price: float
     price_milli: int
-    volume: int
+    volume: int | None
     price_field: int | None = None
     avg_field: int | None = None
     avg_price: float | None = None
@@ -22,6 +22,7 @@ class MinutePoint:
     price_delta_raw: int | None = None
     aux_delta_raw: int | None = None
     record_hex: str = ""
+    volume_raw: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,8 +47,10 @@ class MinuteSeries:
         return len(self.points)
 
     @property
-    def volume_sum(self) -> int:
-        return sum(point.volume for point in self.points)
+    def volume_sum(self) -> int | None:
+        if any(point.volume is None for point in self.points):
+            return None
+        return sum(point.volume for point in self.points if point.volume is not None)
 
 
 @dataclass(frozen=True, slots=True)
