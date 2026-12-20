@@ -16,7 +16,7 @@ hide:
 | 调用方式 | API |
 | --- | --- |
 | 单品种查询 | `MacExClient.goods_kline(...)` |
-| 批量并发查询 | `MacExClient.goods_kline_batch(...)`，下一版本提供 |
+| 批量并发查询 | `MacExClient.goods_kline_batch(...)`，自 3.4.1 起提供 |
 
 ## 调用签名
 
@@ -50,7 +50,7 @@ with MacExClient() as client:
 
 ## 批量并发查询 {#batch-kline}
 
-以下批量接口在下一版本提供。多个工作连接按顺序分配到候选主机，每个工作连接复用自己的 MAC-EX 登录与连接。默认最多 4 个工作连接，实际数量不超过去重后的品种数。
+以下批量接口自 3.4.1 起提供。多个工作连接按顺序分配到候选主机，每个工作连接复用自己的 MAC-EX 登录与连接。默认最多 4 个工作连接，实际数量不超过去重后的品种数。
 
 ```python
 from eltdx.ex import MacExClient

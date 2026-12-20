@@ -10,7 +10,7 @@ supported prebuilt wheel does not require the user to install Rust tools.
 
 ```toml
 [dependencies]
-eltdx = "=3.4.0"
+eltdx = "=3.4.1"
 ```
 
 ```rust

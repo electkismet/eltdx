@@ -63,6 +63,7 @@ nav:
   - Rust 文档: rust-sdk/index.md
   - 使用指南:
       - 产品与能力: PRODUCT.md
+      - v3.4.1 正式版: releases/v3.4.1.md
       - v3.4.0 正式版: releases/v3.4.0.md
       - v3.4.0-beta.10 测试版: releases/v3.4.0-beta.10.md
       - v3.4.0-beta.8 测试版: releases/v3.4.0-beta.8.md
