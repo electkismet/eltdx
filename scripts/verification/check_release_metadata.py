@@ -16,8 +16,8 @@ if str(ROOT) not in sys.path:
 from scripts.verification.verify_release_artifacts import verify_artifacts
 
 
-TARGET_CARGO_VERSION = "3.3.9"
-TARGET_PYTHON_VERSION = "3.3.9"
+TARGET_CARGO_VERSION = "3.3.10"
+TARGET_PYTHON_VERSION = "3.3.10"
 BANNER_KEYWORD = b"eltdx_release\x00" + b"3.3.8"
 
 
@@ -98,8 +98,8 @@ def check(
     required = {
         "README.md": TARGET_PYTHON_VERSION,
         "docs/CHANGELOG.md": f"v{TARGET_PYTHON_VERSION}",
-        "docs/releases/v3.3.9.md": f"v{TARGET_PYTHON_VERSION}",
-        "mkdocs.yml": "releases/v3.3.9.md",
+        "docs/releases/v3.3.10.md": f"v{TARGET_PYTHON_VERSION}",
+        "mkdocs.yml": "releases/v3.3.10.md",
         "docs/assets/interface-catalog-data.js": f'"version": "{TARGET_PYTHON_VERSION}"',
     }
     for relative, needle in required.items():

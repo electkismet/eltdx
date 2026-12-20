@@ -31,7 +31,7 @@ print(quote.quote_datetime(date(2026, 12, 10)))  # 使用该条行情对应的�
 
 这里的日期参数只用于上述四类行情记录。它们目前已解析的时间字段只提供日内时刻。其他接口可以自带完整日期时间，例如 [MAC 个股特征快照](extended/mac-get_symbol_info.md) 的 `time`，由服务器返回的日期和时刻组合得到。握手的 `server_datetime` 表示服务器时间，不能直接视为每只证券的最后行情日期。
 
-`quote_time` 自 Python 正式版 `3.3.9`、测试版 `3.4.0b8` 起可用。它是只读属性，直接用 `quote.quote_time` 读取。`print(quote)` 的默认对象文本只列出 dataclass 字段，`eltdx.to_jsonable(quote)` 和 `eltdx.to_json(quote)` 会额外包含 `quote_time`。
+`quote_time` 自 Python 正式版 `3.3.9`、测试版 `3.4.0b8` 起可用。从 Python 正式版 `3.3.10`、测试版 `3.4.0b9` 起，直接打印整条行情或行情列表时，`quote_time` 会紧跟原始时间显示，例如 `time_raw=15329131, quote_time='15:32:54.786000'`。单独读取 `quote.quote_time` 返回 `datetime.time`，JSON 输出也包含可读时间。
 
 快照、旧版行情和分类行情的时间通常按 `HHMMmmmm` 解码，末四位表示万分之一分钟。例如 `15329131` 对应 `15:32:54.786000`。分钟位达到 60 时，按兼容编码将小时后的六位作为百万分之一小时处理。刷新和订阅的 `update_time_raw` 使用 `HHMMSS`，例如 `153254` 对应 `15:32:54`。
 

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import date, datetime, time
+from reprlib import recursive_repr
 
 from .._native_abi import load_native
 
@@ -40,6 +41,10 @@ class QuoteSnapshot:
     buy_levels: tuple[QuoteLevel, ...]
     sell_levels: tuple[QuoteLevel, ...]
     tail_raw: bytes
+
+    @recursive_repr()
+    def __repr__(self) -> str:
+        return _quote_repr(self, "time_raw")
 
     @property
     def quote_time(self) -> time | None:
@@ -103,6 +108,10 @@ class LegacyQuote:
     rise_speed_raw: int | None
     active2: int | None
     record_hex: str = ""
+
+    @recursive_repr()
+    def __repr__(self) -> str:
+        return _quote_repr(self, "server_time_raw")
 
     @property
     def quote_time(self) -> time | None:
@@ -183,6 +192,10 @@ class CategoryQuoteRecord:
     tail_raw: bytes
     record_hex: str = ""
 
+    @recursive_repr()
+    def __repr__(self) -> str:
+        return _quote_repr(self, "server_time_raw")
+
     @property
     def quote_time(self) -> time | None:
         """Decoded clock, or None for invalid raw values. No date is inferred."""
@@ -256,6 +269,10 @@ class QuoteRefreshRecord:
     tail_raw: bytes
     record_hex: str = ""
 
+    @recursive_repr()
+    def __repr__(self) -> str:
+        return _quote_repr(self, "update_time_raw")
+
     @property
     def quote_time(self) -> time | None:
         """Decoded clock, or None for invalid raw values. No date is inferred."""
@@ -281,3 +298,18 @@ class QuoteRefreshPage:
     @property
     def count(self) -> int:
         return len(self.records)
+
+
+def _quote_repr(
+    quote: QuoteSnapshot | LegacyQuote | CategoryQuoteRecord | QuoteRefreshRecord,
+    raw_time_field: str,
+) -> str:
+    """Show the decoded clock beside its source field in objects and containers."""
+    clock = quote.quote_time
+    clock_value = clock.isoformat() if clock is not None else None
+    arguments = []
+    for item in fields(quote):
+        arguments.append(f"{item.name}={getattr(quote, item.name)!r}")
+        if item.name == raw_time_field:
+            arguments.append(f"quote_time={clock_value!r}")
+    return f"{type(quote).__qualname__}({', '.join(arguments)})"
