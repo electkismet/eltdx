@@ -214,6 +214,59 @@ impl DateParts {
     }
 }
 
+/// A validated clock reading without a calendar date or timezone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TimeOfDayParts {
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+    pub microsecond: u32,
+}
+
+impl TimeOfDayParts {
+    /// Decode the HQ snapshot/legacy/category clock. The usual layout is
+    /// HHMMmmmm, where mmmm is a ten-thousandth of a minute. Values whose
+    /// minute pair exceeds 59 use millionths of an hour, matching pytdx.
+    /// Invalid clocks remain available through the caller's raw field.
+    pub fn from_quote_raw(raw: i64) -> Option<Self> {
+        if !(0..24_000_000).contains(&raw) {
+            return None;
+        }
+        let hour = (raw / 1_000_000) as u8;
+        let remainder = raw % 1_000_000;
+        let minute = remainder / 10_000;
+        let within_hour = if minute < 60 {
+            minute * 60_000_000 + (remainder % 10_000) * 6_000
+        } else {
+            remainder * 3_600
+        };
+        Some(Self {
+            hour,
+            minute: (within_hour / 60_000_000) as u8,
+            second: ((within_hour / 1_000_000) % 60) as u8,
+            microsecond: (within_hour % 1_000_000) as u32,
+        })
+    }
+
+    /// Decode the separate HHMMSS encoding used by HQ refresh cursors.
+    pub fn from_hhmmss(raw: i64) -> Option<Self> {
+        if !(0..240_000).contains(&raw) {
+            return None;
+        }
+        let minute = ((raw / 100) % 100) as u8;
+        let second = (raw % 100) as u8;
+        if minute > 59 || second > 59 {
+            return None;
+        }
+        Some(Self {
+            hour: (raw / 10_000) as u8,
+            minute,
+            second,
+            microsecond: 0,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DateTimeParts {
     pub date: DateParts,
@@ -1001,5 +1054,58 @@ mod gbk_field_tests {
     fn field_without_nul_decodes_whole_buffer() {
         assert_eq!(decode_gbk_field(b"000988.txt"), "000988.txt");
         assert_eq!(decode_gbk_field(b""), "");
+    }
+}
+
+#[cfg(test)]
+mod quote_time_tests {
+    use super::TimeOfDayParts;
+
+    #[test]
+    fn snapshot_clock_decodes_fractional_minutes_and_hours() {
+        let expected = TimeOfDayParts {
+            hour: 15,
+            minute: 32,
+            second: 54,
+            microsecond: 786_000,
+        };
+        assert_eq!(TimeOfDayParts::from_quote_raw(15_329_131), Some(expected));
+        assert_eq!(
+            TimeOfDayParts::from_quote_raw(15_999_999),
+            Some(TimeOfDayParts {
+                hour: 15,
+                minute: 59,
+                second: 59,
+                microsecond: 996_400
+            })
+        );
+        assert_eq!(
+            TimeOfDayParts::from_quote_raw(0),
+            Some(TimeOfDayParts {
+                hour: 0,
+                minute: 0,
+                second: 0,
+                microsecond: 0
+            })
+        );
+        assert_eq!(TimeOfDayParts::from_quote_raw(-1), None);
+        assert_eq!(TimeOfDayParts::from_quote_raw(i64::MAX), None);
+        assert_eq!(TimeOfDayParts::from_quote_raw(24_000_000), None);
+    }
+
+    #[test]
+    fn refresh_clock_uses_hhmmss() {
+        assert_eq!(
+            TimeOfDayParts::from_hhmmss(153254),
+            Some(TimeOfDayParts {
+                hour: 15,
+                minute: 32,
+                second: 54,
+                microsecond: 0
+            })
+        );
+        for raw in [-1, 96000, 93060, 240000, 15329131] {
+            assert_eq!(TimeOfDayParts::from_hhmmss(raw), None);
+        }
     }
 }

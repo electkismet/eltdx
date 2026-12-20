@@ -61,3 +61,5 @@ offline.write_ex_daily_bar(..., exbars)
 - 只依赖标准库与 `eltdx.exceptions`，不涉及网络请求。
 - 除权标志、金额、成交量等字段按通达信文件的小端序布局解析。
 - 路径不存在时抛 `FileNotFoundError`；板块文件头 / 记录长度非法、历史财务 zip 无效等**结构性**错误仍抛 `eltdx.exceptions.ResourceFormatError`（行情文件的末尾残尾不属于此类）。
+
+股本变迁记录的 `record.date` 返回 `datetime.date | None`，原始整数仍为 `record.datetime`。专业财报记录同样提供 `record.date`，原始整数为 `record.report_date`。无效日期返回 `None`，JSON 导出同时包含 ISO 格式的 `date`。

@@ -54,3 +54,17 @@
 1. 使用者按业务理解接口。
 2. 底层命令调整时，对外 API 可以保持稳定。
 3. 文档仍然能从 API 反查到底层协议证据。
+
+## Rust 行情时间解码
+
+`eltdx_protocol::commands::quotes` 的四类行情记录均提供 `quote_time()`，返回 `Option<eltdx_protocol::unit::TimeOfDayParts>`。可读取 `hour`、`minute`、`second` 和 `microsecond`。原始值无效时返回 `None`，原始时间字段继续保留。
+
+```rust
+use eltdx_protocol::unit::TimeOfDayParts;
+
+let clock = TimeOfDayParts::from_quote_raw(15_329_131);
+assert_eq!(clock.map(|t| (t.hour, t.minute, t.second, t.microsecond)),
+           Some((15, 32, 54, 786_000)));
+let refresh = TimeOfDayParts::from_hhmmss(153254);
+assert_eq!(refresh.map(|t| (t.hour, t.minute, t.second)), Some((15, 32, 54)));
+```

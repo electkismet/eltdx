@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, datetime, time
+
+from .._native_abi import load_native
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +40,16 @@ class QuoteSnapshot:
     buy_levels: tuple[QuoteLevel, ...]
     sell_levels: tuple[QuoteLevel, ...]
     tail_raw: bytes
+
+    @property
+    def quote_time(self) -> time | None:
+        """Decoded clock, or None for invalid raw values. No date is inferred."""
+        return load_native().quote_time(self.time_raw, False)
+
+    def quote_datetime(self, trading_date: date) -> datetime | None:
+        """Combine the clock with the caller's quote date, preserving fractions."""
+        clock = self.quote_time
+        return datetime.combine(trading_date, clock) if clock is not None else None
 
     @property
     def full_code(self) -> str:
@@ -90,6 +103,16 @@ class LegacyQuote:
     rise_speed_raw: int | None
     active2: int | None
     record_hex: str = ""
+
+    @property
+    def quote_time(self) -> time | None:
+        """Decoded clock, or None for invalid raw values. No date is inferred."""
+        return load_native().quote_time(self.server_time_raw, False)
+
+    def quote_datetime(self, trading_date: date) -> datetime | None:
+        """Combine the clock with the caller's quote date, preserving fractions."""
+        clock = self.quote_time
+        return datetime.combine(trading_date, clock) if clock is not None else None
 
     @property
     def full_code(self) -> str:
@@ -161,6 +184,16 @@ class CategoryQuoteRecord:
     record_hex: str = ""
 
     @property
+    def quote_time(self) -> time | None:
+        """Decoded clock, or None for invalid raw values. No date is inferred."""
+        return load_native().quote_time(self.server_time_raw, False)
+
+    def quote_datetime(self, trading_date: date) -> datetime | None:
+        """Combine the clock with the caller's quote date, preserving fractions."""
+        clock = self.quote_time
+        return datetime.combine(trading_date, clock) if clock is not None else None
+
+    @property
     def full_code(self) -> str:
         return f"{self.exchange}{self.code}"
 
@@ -222,6 +255,16 @@ class QuoteRefreshRecord:
     sell_levels: tuple[QuoteLevel, ...]
     tail_raw: bytes
     record_hex: str = ""
+
+    @property
+    def quote_time(self) -> time | None:
+        """Decoded clock, or None for invalid raw values. No date is inferred."""
+        return load_native().quote_time(self.update_time_raw, True)
+
+    def quote_datetime(self, trading_date: date) -> datetime | None:
+        """Combine the clock with the caller's quote date, preserving fractions."""
+        clock = self.quote_time
+        return datetime.combine(trading_date, clock) if clock is not None else None
 
     @property
     def full_code(self) -> str:

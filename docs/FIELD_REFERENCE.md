@@ -16,6 +16,34 @@ EX / MAC / MAC-EX 的完整返回字段另见 [扩展返回模型](extended/返�
 | `raw_payload` | 当前响应 payload 原始 bytes                |
 | `*_milli`     | 毫厘价格，通常 `price = price_milli / 1000` |
 
+## 行情时间
+
+`QuoteSnapshot`、`LegacyQuote`、`CategoryQuoteRecord` 和 `QuoteRefreshRecord` 提供以下用法。
+
+```python
+from datetime import date
+
+print(quote.quote_time)                         # datetime.time，例如 15:32:54.786000
+print(quote.quote_datetime(date(2026, 12, 10)))  # 使用该条行情对应的日期
+```
+
+`quote_time` 返回 `datetime.time | None`。`quote_datetime(trading_date)` 返回无时区的 `datetime | None`，日期由调用方提供。日期应与行情对应，休市后返回的快照可能属于之前的交易日。原始值无效时这两个结果为 `None`，原始字段继续保留。`to_jsonable()` 和 `to_json()` 输出中同时包含 ISO 格式的 `quote_time`。
+
+快照、旧版行情和分类行情的时间通常按 `HHMMmmmm` 解码，末四位表示万分之一分钟。例如 `15329131` 对应 `15:32:54.786000`。分钟位达到 60 时，按兼容编码将小时后的六位作为百万分之一小时处理。刷新和订阅的 `update_time_raw` 使用 `HHMMSS`，例如 `153254` 对应 `15:32:54`。
+
+| 接口范围 | 已提供的日期时间表示 |
+| --- | --- |
+| 批量快照、完整五档及使用快照的排行/板块辅助接口 | `QuoteSnapshot.quote_time`，原始值为 `time_raw` |
+| 旧版批量行情、分类行情 | `quote_time`，原始值为 `server_time_raw` |
+| 五档刷新、行情订阅 | `QuoteRefreshRecord.quote_time`，原始值为 `update_time_raw` |
+| K 线、退市 K 线、本地 K 线文件 | `time` 或离线模型的年/月/日/时/分分量 |
+| 分时、逐笔、竞价 | `time`、`trade_datetime`、`time_label` 或 `time_seconds`，随接口保留其时间精度 |
+| 除权、财务、历史资金流、握手和心跳 | 已解析的日期或日期时间，并保留对应原始值 |
+| EX K 线、分时和逐笔 | Python 提供年/月/日或时/分/秒分量，Rust 返回 `EventTime` |
+| MAC K 线、分时、逐笔和带时间的快照 | Python 返回 `datetime`/`time`，Rust 公共服务返回 `EventTime` |
+| 本地股本变迁、历史专业财报 | `record.date` 返回已解析日期，原始整数继续保留 |
+| F10、统计资源及日期文本 | 按各接口字段保留日期文本，原始响应与保留字段继续用于排查 |
+
 ## SecurityCode
 
 代码表单条记录。

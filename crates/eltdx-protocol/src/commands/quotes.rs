@@ -1233,6 +1233,34 @@ fn encode_hex(data: &[u8]) -> String {
     output
 }
 
+impl QuoteSnapshot {
+    /// Decoded clock, with microseconds when present. Date is supplied separately.
+    pub fn quote_time(&self) -> Option<crate::unit::TimeOfDayParts> {
+        crate::unit::TimeOfDayParts::from_quote_raw(self.time_raw)
+    }
+}
+
+impl LegacyQuote {
+    /// Decoded clock, with microseconds when present. Date is supplied separately.
+    pub fn quote_time(&self) -> Option<crate::unit::TimeOfDayParts> {
+        crate::unit::TimeOfDayParts::from_quote_raw(self.server_time_raw)
+    }
+}
+
+impl CategoryQuoteRecord {
+    /// Decoded clock, with microseconds when present. Date is supplied separately.
+    pub fn quote_time(&self) -> Option<crate::unit::TimeOfDayParts> {
+        crate::unit::TimeOfDayParts::from_quote_raw(self.server_time_raw)
+    }
+}
+
+impl QuoteRefreshRecord {
+    /// Decoded clock, with microseconds when present. Date is supplied separately.
+    pub fn quote_time(&self) -> Option<crate::unit::TimeOfDayParts> {
+        crate::unit::TimeOfDayParts::from_hhmmss(i64::from(self.update_time_raw))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

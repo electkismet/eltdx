@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from dataclasses import dataclass, field
 
 
@@ -128,3 +130,10 @@ class FinancialRecord:
     market_id: int
     report_date: int
     fields: tuple[float, ...]
+
+    @property
+    def date(self) -> date | None:
+        """Validated Gregorian date, retaining the original integer field."""
+        from eltdx._native_abi import load_native
+
+        return load_native().calendar_date(self.report_date)

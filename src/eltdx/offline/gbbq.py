@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -288,6 +290,13 @@ class GbbqRecord:
     peigujia_qianzongguben: float
     songgu_qianzongguben: float
     peigu_houzongguben: float
+
+    @property
+    def date(self) -> date | None:
+        """Validated Gregorian date, retaining the original integer field."""
+        from eltdx._native_abi import load_native
+
+        return load_native().calendar_date(self.datetime)
 
 
 def read_gbbq(filepath: str | Path) -> list[GbbqRecord]:
