@@ -14,7 +14,7 @@ from eltdx.protocol import COMMANDS
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = REPO_ROOT / "docs" / "assets" / "interface-catalog-data.js"
-README_BANNER_RELATIVE = ".github/assets/eltdx-readme-banner-v3.3.5.png"
+README_BANNER_RELATIVE = ".github/assets/eltdx-readme-banner-v3.4.2.png"
 README_BANNER_PATH = REPO_ROOT / README_BANNER_RELATIVE
 SPONSOR_BANNER_PATH = REPO_ROOT / "docs" / "assets" / "nexsi-sponsor.svg"
 
@@ -535,10 +535,9 @@ def test_readme_promotes_the_static_pages_catalog() -> None:
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     banner = README_BANNER_PATH.read_bytes()
 
-    assert (
-        '<a href="https://electkismet.github.io/eltdx/"><strong>接口一览</strong></a>'
-        in readme
-    )
+    assert '<a href="https://electkismet.github.io/eltdx/"><strong>Python 接口</strong></a>' in readme
+    assert '<a href="https://electkismet.github.io/eltdx/?lang=rust"><strong>Rust 接口</strong></a>' in readme
+    assert 'href="https://crates.io/crates/eltdx"' in readme
     assert "<strong>在线文档</strong>" not in readme
     assert f'src="{README_BANNER_RELATIVE}"' in readme
     assert README_BANNER_PATH.is_file()
