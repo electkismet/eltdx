@@ -50,35 +50,35 @@ eltdx 提供 Python 和 Rust 两套通达信行情与数据接口。支持 A 股
 
 ## 功能地图
 
-点击方法名查看参数、返回字段和示例。表中省略了调用参数。Rust 列的 `f10` 表示 `F10Client` 实例，`pin` 表示用 `client.pin()` 取得的固定连接。Rust 默认支持 7709 行情，使用 F10 和题材接口时请启用 `f10` 功能。
+点击方法名查看参数、返回字段和示例。表中省略了调用参数。Rust 的 `f10` 表示 `F10Client` 实例，`pin` 表示通过 `client.pin()` 取得的固定连接。查询 F10 和题材数据时请启用 `f10` 功能。
 
-| 研究任务 | 可以直接拿到 | Python | Rust | 数据路径 |
-| --- | --- | --- | --- | --- |
-| A 股清单 | 最新股票、ST、停牌列表和代码表 | [`client.helpers.latest_stock_list()`](docs/helpers/A股常用封装.md) | [`client.helpers().latest_stock_list()`](docs/rust-sdk/helper-latest-stock-list.md) | `7709` + `Helpers 封装` |
-| 分类行情 | 按市场或板块分页、排序的行情列表 | [`client.quotes.list_by_category()`](docs/methods/7709-分类行情.md) | [`client.quotes().category()`](docs/rust-sdk/category-quotes.md) | `7709 原生协议` |
-| 完整实时行情 | 批量快照、最新价、成交量额和完整五档 | [`client.helpers.full_quotes()`](docs/helpers/完整行情.md) | [`client.helpers().full_quotes()`](docs/rust-sdk/7709-quote-depth.md) | `7709` + `Helpers 封装` |
-| 板块行情与成分股 | 所有板块行情、指定板块有效成分股行情 | [`client.helpers.board_quotes()`](docs/helpers/板块行情.md) / [`client.helpers.board_member_quotes()`](docs/helpers/板块行情.md) | [`client.helpers().board_quotes()`](docs/rust-sdk/board-quotes.md) / [`client.helpers().board_member_quotes()`](docs/rust-sdk/board-member-quotes.md) | `0x06b9` + `0x044d` + `0x054c` |
-| 五档实时刷新 | 为代码列表建立或刷新实时五档 | [`client.quotes.get_depth()`](docs/methods/7709-增量刷新推送队列.md) | [`pin.quotes().refresh()`](docs/rust-sdk/examples-hq.md) | `7709 原生协议` |
-| 行情订阅 | 获取首次行情和后续增量更新 | [`client.quotes.subscribe()`](docs/methods/7709-增量刷新推送队列.md) | [`client.quotes().subscribe()`](docs/rust-sdk/quote-refresh.md) | `7709 原生协议` |
-| K 线与复权 | 分钟/日/周/月/季/年 K 线、自动分页、前/后/定点复权 | [`client.bars.get()`](docs/methods/7709-K线周期线.md) | [`client.klines().collect()`](docs/rust-sdk/kline.md) | `7709 原生协议` |
-| 退市 K 线 | 退市股票日线、不复权、批量查询、自动分页 | [`client.delisted_bars.get()`](docs/methods/7709-退市K线日线接口.md) | [`client.klines().delisted_collect()`](docs/rust-sdk/delisted-bars.md) | `0x052B 原生协议` |
-| 当日分时 | 每分钟价格、均价和可用的成交量 | [`client.minutes.today()`](docs/methods/7709-当日分时.md) | [`client.minutes().today()`](docs/rust-sdk/minute-today.md) | `7709 原生协议` |
-| 当日成交明细 | 自动分页合并的当日完整成交记录 | [`client.trades.all_today()`](docs/methods/7709-当日成交明细.md) | [`client.trades().collect()`](docs/rust-sdk/trades-today.md) | `7709 原生协议` |
-| 集合竞价 | 竞价过程、09:25 撮合、前收盘参考价、开盘价/量/额/涨幅 | [`client.helpers.auction_data()`](docs/helpers/竞价数据.md) | [`client.helpers().auction_data()`](docs/rust-sdk/auction-data.md) | `7709` + `Helpers 封装` |
-| 股本变迁 | 除权除息、股本变化、增发和回购记录 | [`client.corporate.capital_changes()`](docs/methods/7709-股本变迁GBBQ.md) | [`client.corporate().capital_changes()`](docs/rust-sdk/capital-changes.md) | `7709 原生协议` |
-| 财务基础 | 流通/总股本、EPS、资产、负债、收入和利润 | [`client.corporate.finance_batch()`](docs/methods/7709-财务基础信息.md) | [`client.corporate().finance()`](docs/rust-sdk/finance.md) | `7709 原生协议` |
-| 本地复权系数 | 基于权息记录为已有不复权 K 线提供本地计算和审计系数 | [`client.corporate.adjustment_factors()`](docs/methods/7709-本地复权系数.md) | [`client.corporate().adjustment_factors()`](docs/rust-sdk/adjustment-factors.md) | `0x000f 本地计算` |
-| 特殊品种限制 | 特殊品种涨跌停限制表 | [`client.limits.special()`](docs/methods/7709-特殊品种涨跌停限制.md) | [`client.limits().special()`](docs/rust-sdk/special-limits.md) | `7709 原生协议` |
-| 市场资讯 | 首页要闻、滚动资讯、84 个资讯频道及分页 | [`client.f10.market_news()`](docs/methods/F10-首页要闻.md) / [`client.f10.channel_news()`](docs/methods/F10-频道资讯.md) / [`client.f10.news_channels()`](docs/methods/F10-资讯频道列表.md) | [`f10.market_news()`](docs/rust-sdk/f10-market-news.md) / [`f10.channel_news()`](docs/rust-sdk/f10-channel-news.md) / [`f10.news_channels()`](docs/rust-sdk/f10-news-channels.md) | `7615 Entry` + 静态枚举 |
-| F10 公司概况 | 发行上市信息、上市日期、发行价、募资额和承销商 | [`client.f10.company_profile()`](docs/methods/F10-公司概况.md) | [`f10.company_profile()`](docs/rust-sdk/f10-company-profile.md) | `7615 原生 Entry` |
-| 个股概念 | 某只股票所属的热点题材和入选原因 | [`client.helpers.stock_topics()`](docs/helpers/个股概念板块.md) | [`client.helpers().stock_topics()`](docs/rust-sdk/stock-topics.md) | `7615` + `Helpers 封装` |
-| 股票信息汇总 | 行情、证券名称、股本、市值和换手率合并表 | [`client.helpers.stock_profile_table()`](docs/helpers/股票信息汇总.md) | [`client.helpers().stock_profile_table()`](docs/rust-sdk/stock-profile.md) | `7709` + `Helpers 组合` |
-| 短线指标 | 竞价、开盘量比、流通股本、封单和几天几板等指标 | [`client.helpers.shortline_indicators()`](docs/helpers/短线指标.md) | [`client.helpers().shortline_indicators()`](docs/rust-sdk/shortline-indicators.md) | `7709` + `Helpers 组合` |
-| A 股常用榜单 | 每日股本、涨跌停价、实时榜单、连板天梯和题材强度 | [`client.helpers.realtime_rank()`](docs/helpers/A股常用封装.md) | [`client.helpers().realtime_rank()`](docs/rust-sdk/realtime-rank.md) | `7709` + `Helpers 组合` |
-| 服务器文件 | 按分块自动下载并合并完整文件 | [`client.resources.download_file()`](docs/methods/7709-服务器文件下载.md) | [`client.resources().download_complete()`](docs/rust-sdk/server-download.md) | `7709 原生协议` |
-| 连接与并发 | 主站测速、Rust 连接池、心跳、pin、push、缓存和 diagnostics | [`TdxClient()`](docs/METHOD_REFERENCE.md#tdxclient) | [`TdxClient::builder()`](docs/rust-sdk/index.md) | `Rust Engine` |
-| MCP 工具服务 | 将常用行情、F10、竞价和文档能力提供给 MCP 客户端 | [`eltdx-mcp`](docs/MCP.md#安装和启动) | [`eltdx-mcp`](#从源码构建-rust-工具) | `MCP` |
-| 跨语言网关 | 通过 HTTP JSON、WebSocket RPC 和实时订阅供其他语言调用 | [`eltdx-http`](docs/HTTP_GATEWAY.md) | [`eltdx-http`](#从源码构建-rust-工具) | `HTTP / WebSocket` |
+| 功能与数据 | 调用方法 | 数据路径 |
+| --- | --- | --- |
+| **A 股清单**<br>最新股票、ST、停牌列表和代码表 | Python&nbsp;[`client.helpers.latest_stock_list()`](docs/helpers/A股常用封装.md)<br>Rust&nbsp;[`client.helpers().latest_stock_list()`](docs/rust-sdk/helper-latest-stock-list.md) | `7709` + Helpers |
+| **分类行情**<br>按市场或板块分页、排序的行情列表 | Python&nbsp;[`client.quotes.list_by_category()`](docs/methods/7709-分类行情.md)<br>Rust&nbsp;[`client.quotes().category()`](docs/rust-sdk/category-quotes.md) | `7709 原生协议` |
+| **完整实时行情**<br>批量快照、最新价、量额和五档盘口 | Python&nbsp;[`client.helpers.full_quotes()`](docs/helpers/完整行情.md)<br>Rust&nbsp;[`client.helpers().full_quotes()`](docs/rust-sdk/7709-quote-depth.md) | `7709` + Helpers |
+| **板块行情与成分股**<br>全部板块行情和指定板块的成分股行情 | Python&nbsp;[`client.helpers.board_quotes()`](docs/helpers/板块行情.md)<br>Python&nbsp;[`client.helpers.board_member_quotes()`](docs/helpers/板块行情.md)<br>Rust&nbsp;[`client.helpers().board_quotes()`](docs/rust-sdk/board-quotes.md)<br>Rust&nbsp;[`client.helpers().board_member_quotes()`](docs/rust-sdk/board-member-quotes.md) | `0x06b9` + `0x044d` + `0x054c` |
+| **五档实时刷新**<br>为代码列表建立或刷新实时五档 | Python&nbsp;[`client.quotes.get_depth()`](docs/methods/7709-增量刷新推送队列.md)<br>Rust&nbsp;[`pin.quotes().refresh()`](docs/rust-sdk/examples-hq.md) | `7709 原生协议` |
+| **行情订阅**<br>获取首次行情和后续增量更新 | Python&nbsp;[`client.quotes.subscribe()`](docs/methods/7709-增量刷新推送队列.md)<br>Rust&nbsp;[`client.quotes().subscribe()`](docs/rust-sdk/quote-refresh.md) | `7709 原生协议` |
+| **K 线与复权**<br>分钟/日/周/月/季/年 K 线、自动分页、前/后/定点复权 | Python&nbsp;[`client.bars.get()`](docs/methods/7709-K线周期线.md)<br>Rust&nbsp;[`client.klines().collect()`](docs/rust-sdk/kline.md) | `7709 原生协议` |
+| **退市 K 线**<br>退市股票日线、不复权、批量查询、自动分页 | Python&nbsp;[`client.delisted_bars.get()`](docs/methods/7709-退市K线日线接口.md)<br>Rust&nbsp;[`client.klines().delisted_collect()`](docs/rust-sdk/delisted-bars.md) | `0x052B 原生协议` |
+| **当日分时**<br>每分钟价格、均价和可用的成交量 | Python&nbsp;[`client.minutes.today()`](docs/methods/7709-当日分时.md)<br>Rust&nbsp;[`client.minutes().today()`](docs/rust-sdk/minute-today.md) | `7709 原生协议` |
+| **当日成交明细**<br>自动分页合并的当日完整成交记录 | Python&nbsp;[`client.trades.all_today()`](docs/methods/7709-当日成交明细.md)<br>Rust&nbsp;[`client.trades().collect()`](docs/rust-sdk/trades-today.md) | `7709 原生协议` |
+| **集合竞价**<br>竞价过程、09:25 撮合、前收盘参考价、开盘价/量/额/涨幅 | Python&nbsp;[`client.helpers.auction_data()`](docs/helpers/竞价数据.md)<br>Rust&nbsp;[`client.helpers().auction_data()`](docs/rust-sdk/auction-data.md) | `7709` + Helpers |
+| **股本变迁**<br>除权除息、股本变化、增发和回购记录 | Python&nbsp;[`client.corporate.capital_changes()`](docs/methods/7709-股本变迁GBBQ.md)<br>Rust&nbsp;[`client.corporate().capital_changes()`](docs/rust-sdk/capital-changes.md) | `7709 原生协议` |
+| **财务基础**<br>流通/总股本、EPS、资产、负债、收入和利润 | Python&nbsp;[`client.corporate.finance_batch()`](docs/methods/7709-财务基础信息.md)<br>Rust&nbsp;[`client.corporate().finance()`](docs/rust-sdk/finance.md) | `7709 原生协议` |
+| **本地复权系数**<br>用权息记录计算和核对 K 线复权系数 | Python&nbsp;[`client.corporate.adjustment_factors()`](docs/methods/7709-本地复权系数.md)<br>Rust&nbsp;[`client.corporate().adjustment_factors()`](docs/rust-sdk/adjustment-factors.md) | `0x000f 本地计算` |
+| **特殊品种限制**<br>特殊品种涨跌停限制表 | Python&nbsp;[`client.limits.special()`](docs/methods/7709-特殊品种涨跌停限制.md)<br>Rust&nbsp;[`client.limits().special()`](docs/rust-sdk/special-limits.md) | `7709 原生协议` |
+| **市场资讯**<br>首页要闻、滚动资讯、84 个资讯频道及分页 | Python&nbsp;[`client.f10.market_news()`](docs/methods/F10-首页要闻.md)<br>Python&nbsp;[`client.f10.channel_news()`](docs/methods/F10-频道资讯.md)<br>Python&nbsp;[`client.f10.news_channels()`](docs/methods/F10-资讯频道列表.md)<br>Rust&nbsp;[`f10.market_news()`](docs/rust-sdk/f10-market-news.md)<br>Rust&nbsp;[`f10.channel_news()`](docs/rust-sdk/f10-channel-news.md)<br>Rust&nbsp;[`f10.news_channels()`](docs/rust-sdk/f10-news-channels.md) | `7615 Entry` + 静态枚举 |
+| **F10 公司概况**<br>发行上市信息、上市日期、发行价、募资额和承销商 | Python&nbsp;[`client.f10.company_profile()`](docs/methods/F10-公司概况.md)<br>Rust&nbsp;[`f10.company_profile()`](docs/rust-sdk/f10-company-profile.md) | `7615 原生 Entry` |
+| **个股概念**<br>某只股票所属的热点题材和入选原因 | Python&nbsp;[`client.helpers.stock_topics()`](docs/helpers/个股概念板块.md)<br>Rust&nbsp;[`client.helpers().stock_topics()`](docs/rust-sdk/stock-topics.md) | `7615` + Helpers |
+| **股票信息汇总**<br>行情、证券名称、股本、市值和换手率合并表 | Python&nbsp;[`client.helpers.stock_profile_table()`](docs/helpers/股票信息汇总.md)<br>Rust&nbsp;[`client.helpers().stock_profile_table()`](docs/rust-sdk/stock-profile.md) | `7709` + Helpers |
+| **短线指标**<br>竞价、开盘量比、流通股本、封单和几天几板等指标 | Python&nbsp;[`client.helpers.shortline_indicators()`](docs/helpers/短线指标.md)<br>Rust&nbsp;[`client.helpers().shortline_indicators()`](docs/rust-sdk/shortline-indicators.md) | `7709` + Helpers |
+| **A 股常用榜单**<br>每日股本、涨跌停价、实时榜单、连板天梯和题材强度 | Python&nbsp;[`client.helpers.realtime_rank()`](docs/helpers/A股常用封装.md)<br>Rust&nbsp;[`client.helpers().realtime_rank()`](docs/rust-sdk/realtime-rank.md) | `7709` + Helpers |
+| **服务器文件**<br>按分块自动下载并合并完整文件 | Python&nbsp;[`client.resources.download_file()`](docs/methods/7709-服务器文件下载.md)<br>Rust&nbsp;[`client.resources().download_complete()`](docs/rust-sdk/server-download.md) | `7709 原生协议` |
+| **连接与并发**<br>主站测速、连接池、心跳、固定连接、推送、缓存和诊断 | Python&nbsp;[`TdxClient()`](docs/METHOD_REFERENCE.md#tdxclient)<br>Rust&nbsp;[`TdxClient::builder()`](docs/rust-sdk/index.md) | `Rust Engine` |
+| **MCP 工具服务**<br>35 个工具和 8 份文档，涵盖行情、竞价、F10 和宏观数据等 | Python&nbsp;[`eltdx-mcp`](docs/MCP.md#安装和启动)<br>Rust&nbsp;[`eltdx-mcp`](#从源码构建-rust-工具) | `MCP` |
+| **跨语言网关**<br>通过 HTTP JSON、WebSocket RPC 和实时订阅供其他语言调用 | Python&nbsp;[`eltdx-http`](docs/HTTP_GATEWAY.md)<br>Rust&nbsp;[`eltdx-http`](#从源码构建-rust-工具) | `HTTP / WebSocket` |
 
 [Python 接口目录](https://electkismet.github.io/eltdx/) · [Rust 接口目录](https://electkismet.github.io/eltdx/?lang=rust) · [Rust SDK 指南](docs/rust-sdk/index.md)
 
