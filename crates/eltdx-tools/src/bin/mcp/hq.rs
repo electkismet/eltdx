@@ -5,9 +5,9 @@ use eltdx::types::{
     AdjustMode, AuctionQuery, KlinePeriod, KlineQuery, MarketDateChoice, ResultMeta, TradeQuery,
 };
 use eltdx::{
-    AuctionDataQuery, BatchItemState, BatchOutcome, CapitalQuery, DailyLimitsQuery, FactorQuery,
-    OperationOptions, Price, ProfileQuery, SecurityId, SecuritySelection, ShortlineQuery, Snapshot,
-    StatsQuery, TdxClient, TradingDate,
+    AuctionDataQuery, BatchItemState, BatchOutcome, CapitalQuery, DailyLimitsQuery, EventTime,
+    FactorQuery, OperationOptions, Price, ProfileQuery, SecurityId, SecuritySelection,
+    ShortlineQuery, Snapshot, StatsQuery, TdxClient, TradingDate,
 };
 use serde_json::{json, Map, Value};
 
@@ -455,6 +455,7 @@ fn snapshot(row: &Snapshot) -> Value {
         "pre_close_price": row.pre_close().as_f64(), "open_price": row.open().as_f64(),
         "high_price": row.high().as_f64(), "low_price": row.low().as_f64(),
         "time_raw": row.server_time_raw(), "unknown_after_time_raw": row.unknown_after_time_raw(),
+        "quote_time": quote_time(row.event_time()),
         "total_hand": row.total().value().as_f64(), "current_hand": row.current().value().as_f64(),
         "amount": row.amount().value().as_f64(), "amount_raw": row.amount_wire_word(),
         "inside_dish": row.inside().value().as_f64(), "outer_disc": row.outside().value().as_f64(),
@@ -462,6 +463,18 @@ fn snapshot(row: &Snapshot) -> Value {
         "open_amount_yuan": row.open_amount().value().as_f64(),
         "buy_levels": levels(row.bids()), "sell_levels": levels(row.asks()), "tail_raw": "",
     })
+}
+
+fn quote_time(value: EventTime) -> Option<String> {
+    let (hour, minute, second) = value.clock()?;
+    let microsecond = value.microsecond().unwrap_or(0);
+    if microsecond == 0 {
+        Some(format!("{hour:02}:{minute:02}:{second:02}"))
+    } else {
+        Some(format!(
+            "{hour:02}:{minute:02}:{second:02}.{microsecond:06}"
+        ))
+    }
 }
 
 fn batch_array<T>(outcome: &BatchOutcome<T>, encode: impl Fn(&T) -> ToolResult) -> ToolResult {
