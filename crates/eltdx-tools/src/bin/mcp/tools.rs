@@ -20,6 +20,7 @@ macro_rules! tool {
 
 static TOOLS: &[Tool] = &[
     tool!(quote, true, "Query quote snapshots.", "codes:c!"),
+    tool!(codes, true, "Query a market code count or one bounded code-table page.", "market:s operation:s start:i limit:i"),
     tool!(quote_depth, true, "Query five-level quote depth.", "codes:c!"),
     tool!(kline, true, "Query one bounded K-line page.", "code:c! period:s count:i start:i adjust:s anchor_date:d include_raw:b batch_size:i"),
     tool!(capital_changes, true, "Query capital-change and corporate-action records.", "codes:c! include_raw:b batch_size:i"),

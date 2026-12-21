@@ -998,6 +998,33 @@ class _McpTools:
         with self._clients.use(timeout=timeout, host=host) as client:
             return _json(client.quotes.get_snapshots(code_list))
 
+    def codes(
+        self,
+        market: str = "sh",
+        operation: str = "list",
+        start: int = 0,
+        limit: int = 80,
+        timeout: float = 8.0,
+        host: str | None = None,
+    ) -> dict[str, Any]:
+        """Query a code count or one page. Markets are sh, sz and bj."""
+
+        if market not in ("sh", "sz", "bj"):
+            raise ValueError("market must be sh, sz, or bj")
+        if operation not in ("count", "list"):
+            raise ValueError("operation must be count or list")
+        start = _bounded_int("start", start, minimum=0, maximum=0xFFFFFFFF)
+        limit = _bounded_int("limit", limit, minimum=1, maximum=1600)
+        with self._clients.use(timeout=timeout, host=host) as client:
+            if operation == "count":
+                return {"market": market, "count": client.codes.count(market)}
+            return {
+                "market": market,
+                "start": start,
+                "requested": limit,
+                "items": _json(client.codes.list(market, start=start, limit=limit)),
+            }
+
     def quote_depth(
         self,
         codes: str | list[str],
@@ -1564,6 +1591,7 @@ def create_mcp_server():
 
     registrations = (
         ("eltdx_quote", tools.quote),
+        ("eltdx_codes", tools.codes),
         ("eltdx_quote_depth", tools.quote_depth),
         ("eltdx_kline", tools.kline),
         ("eltdx_capital_changes", tools.capital_changes),

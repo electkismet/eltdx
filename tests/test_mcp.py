@@ -10,6 +10,7 @@ import pytest
 from eltdx import TdxClient
 from eltdx import hosts as hosts_module
 from eltdx.api.bars import BarApi
+from eltdx.api.codes import CodeApi
 from eltdx.api.corporate import CorporateApi
 from eltdx.api.money_flow import MoneyFlowApi
 from eltdx.api.minutes import MinuteApi
@@ -84,6 +85,46 @@ def test_mcp_quote_returns_jsonable_snapshot_and_closes(monkeypatch) -> None:
     assert result[0]["last_price"] == 12.0
     assert result[0]["tail_raw"] == ""
     assert calls == ["connect", "close"]
+
+
+def test_mcp_codes_reuses_client_and_forwards_page(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(TdxClient, "connect", lambda self: calls.append("connect"))
+    monkeypatch.setattr(TdxClient, "close", lambda self: calls.append("close"))
+    monkeypatch.setattr(CodeApi, "count", lambda self, market: 42)
+    monkeypatch.setattr(
+        CodeApi, "list",
+        lambda self, market, *, start, limit: [{"market": market, "start": start, "limit": limit}],
+    )
+    registry = _ClientRegistry()
+    tools = _McpTools(registry)
+    try:
+        assert tools.codes("sz", "count") == {"market": "sz", "count": 42}
+        assert tools.codes("sz", "list", 65536, 3) == {
+            "market": "sz", "start": 65536, "requested": 3,
+            "items": [{"market": "sz", "start": 65536, "limit": 3}],
+        }
+        assert calls == ["connect"]
+    finally:
+        registry.close()
+    assert calls == ["connect", "close"]
+
+
+@pytest.mark.parametrize("arguments", [
+    {"market": "invalid"}, {"operation": "all"}, {"start": -1},
+    {"start": 0x100000000}, {"start": True}, {"limit": -1}, {"limit": 0}, {"limit": 1601},
+])
+def test_mcp_codes_rejects_invalid_arguments_before_connecting(monkeypatch, arguments) -> None:
+    def fail_connect(self):
+        pytest.fail("invalid arguments must be rejected before connecting")
+
+    monkeypatch.setattr(TdxClient, "connect", fail_connect)
+    registry = _ClientRegistry()
+    try:
+        with pytest.raises((TypeError, ValueError)):
+            _McpTools(registry).codes(**arguments)
+    finally:
+        registry.close()
 
 
 def test_mcp_capital_change_tools_forward_batch_size(monkeypatch) -> None:
@@ -989,9 +1030,10 @@ def test_mcp_sdk2_lists_tools_and_reads_resources() -> None:
         async with Client(create_mcp_server()) as client:
             tools = await client.list_tools()
             tool_names = {tool.name for tool in tools.tools}
-            assert len(tool_names) == 35
+            assert len(tool_names) == 36
             assert {
                 "eltdx_quote",
+                "eltdx_codes",
                 "eltdx_kline",
                 "eltdx_capital_changes",
                 "eltdx_adjustment_factors",
@@ -1049,7 +1091,7 @@ def test_mcp_sdk2_real_stdio_process() -> None:
         )
         async with Client(stdio_client(parameters), mode="legacy") as client:
             tools = await client.list_tools()
-            assert len(tools.tools) == 35
+            assert len(tools.tools) == 36
             result = await client.call_tool("eltdx_docs_index", {})
             assert result.structured_content["MCP"] == "eltdx://docs/mcp"
             document = await client.read_resource("eltdx://docs/mcp")

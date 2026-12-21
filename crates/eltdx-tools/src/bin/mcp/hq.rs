@@ -2,7 +2,8 @@ use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 
 use eltdx::types::{
-    AdjustMode, AuctionQuery, KlinePeriod, KlineQuery, MarketDateChoice, ResultMeta, TradeQuery,
+    AdjustMode, AuctionQuery, CodeQuery, HqMarket, KlinePeriod, KlineQuery, MarketDateChoice,
+    ResultMeta, TradeQuery,
 };
 use eltdx::{
     AuctionDataQuery, BatchItemState, BatchOutcome, CapitalQuery, DailyLimitsQuery, EventTime,
@@ -60,6 +61,31 @@ impl Clients {
     ) -> ToolResult {
         let client = self.client(args["host"].as_str())?;
         match name {
+            "codes" => {
+                let market = match args["market"].as_str().unwrap_or("sh") {
+                    "sh" => HqMarket::Shanghai,
+                    "sz" => HqMarket::Shenzhen,
+                    "bj" => HqMarket::Beijing,
+                    value => return Err(format!("unsupported market: {value}").into()),
+                };
+                let operation = args["operation"].as_str().unwrap_or("list");
+                let start = integer(args, "start", 0, 0, u32::MAX as usize)? as u32;
+                let limit = integer(args, "limit", 80, 1, 1600)?;
+                if operation == "count" {
+                    return Ok(
+                        json!({"market": market.code(), "count": client.codes().count(market, options)?}),
+                    );
+                }
+                if operation != "list" {
+                    return Err(format!("unsupported codes operation: {operation}").into());
+                }
+                let query = CodeQuery::new().with_start(start)?.with_limit(limit)?;
+                let page = client.codes().list(market, &query, options)?;
+                Ok(json!({
+                    "market": market.code(), "start": page.start(), "requested": page.requested(),
+                    "items": page.items().iter().map(security_row).collect::<Vec<_>>(),
+                }))
+            }
             "quote" => {
                 let ids = codes(&args["codes"], 200)?;
                 batch_array(&client.quotes().snapshots(&ids, options)?, |row| {
@@ -435,6 +461,38 @@ fn identity(id: &SecurityId) -> (&str, u8, &str) {
         _ => 0,
     };
     (id.market().code(), market_id, id.number())
+}
+
+fn security_row(row: &eltdx::Security) -> Value {
+    let category = match row.category() {
+        eltdx::SecurityCategory::AShare => "a_share",
+        eltdx::SecurityCategory::BShare => "b_share",
+        eltdx::SecurityCategory::Etf => "etf",
+        eltdx::SecurityCategory::Index => "index",
+        eltdx::SecurityCategory::Bond => "bond",
+        eltdx::SecurityCategory::PrivateConvertibleBond => "private_convertible_bond",
+        eltdx::SecurityCategory::Other(name) => name,
+        _ => "unknown",
+    };
+    let board = match row.board() {
+        eltdx::SecurityBoard::SseMain => "sse_main",
+        eltdx::SecurityBoard::SzseMain => "szse_main",
+        eltdx::SecurityBoard::ChiNext => "chinext",
+        eltdx::SecurityBoard::Star => "star",
+        eltdx::SecurityBoard::Beijing => "beijing",
+        eltdx::SecurityBoard::None => "none",
+        eltdx::SecurityBoard::Other(name) => name,
+        _ => "",
+    };
+    let (exchange, market_id, code) = identity(row.id());
+    json!({
+        "exchange": exchange, "market_id": market_id, "code": code,
+        "name": row.name(), "multiple": row.multiple(), "decimal": row.decimal(),
+        "previous_close_price": row.previous_close().as_f64(), "volume_ratio_base": row.volume_ratio_base(),
+        "unknown0_raw": hex(row.unknown0_raw()), "previous_close_raw": hex(row.previous_close_raw()),
+        "unknown3_raw": hex(row.unknown3_raw()), "category": category, "category_reason": row.category_reason(),
+        "board": board, "board_reason": row.board_reason(),
+    })
 }
 
 fn snapshot(row: &Snapshot) -> Value {

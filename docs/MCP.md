@@ -1,6 +1,6 @@
 # MCP 工具
 
-`eltdx` 提供 Python 和 Rust 两种 stdio 服务。两者各提供 35 个同名工具和 8 份文档资源。部分工具通过参数选择当日或历史数据。退市 K 线、板块成分股和扩展市场行情等查询请使用 [Python 接口目录](https://electkismet.github.io/eltdx/) 或 [Rust 接口目录](https://electkismet.github.io/eltdx/?lang=rust) 中的 SDK 方法。
+`eltdx` 提供 Python 和 Rust 两种 stdio 服务。两者各提供 36 个同名工具和 8 份文档资源。部分工具通过参数选择当日或历史数据。退市 K 线、板块成分股和扩展市场行情等查询请使用 [Python 接口目录](https://electkismet.github.io/eltdx/) 或 [Rust 接口目录](https://electkismet.github.io/eltdx/?lang=rust) 中的 SDK 方法。
 
 ## 安装和启动
 
@@ -51,6 +51,7 @@ Windows 上找不到脚本时，可以直接指定安装 `eltdx` 的 Python：
 
 | 工具 | 作用 |
 | --- | --- |
+| `eltdx_codes` | 查询证券数量或一页代码表，支持 sh、sz、bj 三个市场 |
 | `eltdx_quote` | 查询一个或多个证券的行情快照 |
 | `eltdx_quote_depth` | 查询原生五档盘口，单次最多 100 只证券 |
 | `eltdx_kline` | 查询一页 K 线，支持单只或多只证券、周期、复权和锚定日期 |
@@ -120,6 +121,19 @@ Rust 服务调用这两个工具前，需要设置 `ELTDX_MAC_EX_LOGIN_RULES` �
 服务还发布 `eltdx://docs/*` MCP resources，可直接读取 MCP、API、方法、字段、7709 命令、F10 和 Helper 文档。
 
 ## 调用示例
+
+通过 `eltdx_codes` 查询上海市场的一页代码表，返回 `market`、`start`、`requested` 和 `items`。每条证券包含代码、名称、分类、板块、价格精度和昨收等字段。
+
+```json
+{
+  "market": "sh",
+  "operation": "list",
+  "start": 0,
+  "limit": 3
+}
+```
+
+查询数量时设置 `"operation": "count"`，返回 `market` 和 `count`。`operation` 默认 list，`start` 默认 0，`limit` 默认 80，范围 1..1600。
 
 行情快照：
 

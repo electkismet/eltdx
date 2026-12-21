@@ -392,6 +392,11 @@
         "method": "macro_data",
         "signature": "(codes, period='monthly', history=False, timeout=10.0)",
         "output": "object"
+      },
+      "eltdx_codes": {
+        "method": "codes",
+        "signature": "(market='sh', operation='list', start=0, limit=80, timeout=8.0, host=None)",
+        "output": "object"
       }
     },
     "resources": {
