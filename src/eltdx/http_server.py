@@ -14,6 +14,8 @@ import asyncio
 import contextlib
 import inspect
 import logging
+import os
+import time
 import uuid
 from collections import deque
 from collections.abc import Mapping, Sequence
@@ -43,6 +45,7 @@ _API_ROOTS = (
     "workdays",
     "f10",
     "helpers",
+    "money_flow",
 )
 _TOP_LEVEL_METHODS = frozenset({"ping", "clear_cache"})
 _PUSH_METHOD = "quotes.subscribe"
@@ -50,6 +53,170 @@ _UNSUBSCRIBE_METHOD = "quotes.unsubscribe"
 _MAX_QUOTE_SUBSCRIPTION_CODES = 100
 _MAX_WS_QUEUE = 256
 _MAX_WS_RESPONSES = 32
+
+# v3.3.5 regression: refresh message identities (u16) exhaust after ~1h44m,
+# the runtime dies and every later call fails with this message.  The gateway
+# used to only warn and retry, so the outage was permanent.  Rebuild the
+# TdxClient (i.e. create a new runtime) as the error message itself asks.
+_CHANNEL_CLOSED_MARKERS = ("runtime command channel is closed",)
+_REBUILD_MIN_INTERVAL = 30.0
+_REBUILD_MAX_FAILURES = 5
+_FORCE_ENV = "ELTDX_TEST_FORCE_CHANNEL_CLOSED"
+
+
+def _is_rebuildable(exc: BaseException) -> bool:
+    """True only for fatal runtime-death errors, never for transient ones."""
+
+    text = str(exc)
+    return any(marker in text for marker in _CHANNEL_CLOSED_MARKERS)
+
+
+def _raise_forced_channel_closed() -> None:
+    """Test-only injection point.
+
+    Production default: the env var is unset, so this is a plain no-op (one
+    dict lookup).  No exception, no rebuild, no observable side effect.  Set
+    ``ELTDX_TEST_FORCE_CHANNEL_CLOSED=1`` only in isolated smoke tests.
+    """
+
+    if os.environ.get(_FORCE_ENV) == "1":
+        raise RuntimeError(
+            "7709 runtime command channel is closed (forced by "
+            f"{_FORCE_ENV}=1)"
+        )
+
+
+class _ClientHolder:
+    """One hot-swappable TdxClient shared by HTTP RPC and WS push.
+
+    ``_Gateway`` and ``_QuoteHub`` both resolve the client through this holder
+    at call time, so swapping ``holder.client`` rebuilds every path at once
+    and no caller keeps a stale runtime.
+    """
+
+    def __init__(
+        self,
+        client: TdxClient,
+        *,
+        factory: Callable[[], TdxClient] | None = None,
+        min_interval: float = _REBUILD_MIN_INTERVAL,
+        max_failures: int = _REBUILD_MAX_FAILURES,
+        close_at_shutdown: bool = False,
+    ) -> None:
+        self.client = client
+        self.rebuild_count = 0
+        self.consecutive_failures = 0
+        self._factory = factory
+        self._min_interval = max(0.0, min_interval)
+        self._max_failures = max(1, max_failures)
+        self._close_at_shutdown = close_at_shutdown
+        self._lock = asyncio.Lock()
+        self._last_attempt = -float("inf")
+        self._closed = False
+
+    def mark_closed(self) -> None:
+        self._closed = True
+
+    def close_current(self) -> None:
+        """Close whichever client is current; best effort, never raises."""
+
+        if not self._close_at_shutdown:
+            return
+        try:
+            self.client.close()
+        except Exception as exc:  # pragma: no cover - dead runtime cleanup
+            LOGGER.debug("closing eltdx client at shutdown failed: %s", exc)
+
+    async def rebuild(self, reason: str) -> bool:
+        """Create a new runtime after a fatal channel-closed error.
+
+        Throttled to one attempt per ``min_interval``; after ``max_failures``
+        consecutive failures the circuit stays open (only warnings logged).
+        """
+
+        if self._closed or self._factory is None:
+            LOGGER.warning(
+                "eltdx client rebuild unavailable (%s): %s",
+                "shutting down" if self._closed else "no client factory",
+                reason,
+            )
+            return False
+        async with self._lock:
+            now = time.monotonic()
+            if now - self._last_attempt < self._min_interval:
+                LOGGER.warning(
+                    "eltdx client rebuild throttled (%.1fs < %.1fs): %s",
+                    now - self._last_attempt,
+                    self._min_interval,
+                    reason,
+                )
+                return False
+            if self.consecutive_failures >= self._max_failures:
+                LOGGER.error(
+                    "eltdx client rebuild circuit open after %d consecutive "
+                    "failures; giving up: %s",
+                    self.consecutive_failures,
+                    reason,
+                )
+                return False
+            self._last_attempt = now
+            try:
+                new_client = self._factory()
+                await asyncio.to_thread(new_client.connect)
+            except Exception as exc:
+                self.consecutive_failures += 1
+                LOGGER.error(
+                    "eltdx client rebuild failed (%d/%d): %s",
+                    self.consecutive_failures,
+                    self._max_failures,
+                    exc,
+                )
+                return False
+
+            old_client = self.client
+            self.client = new_client
+            self.rebuild_count += 1
+            self.consecutive_failures = 0
+            LOGGER.warning(
+                "eltdx client rebuilt (#%d) after %s; http/ws now use new client",
+                self.rebuild_count,
+                reason,
+            )
+            if old_client is not None and old_client is not new_client:
+                try:
+                    await asyncio.wait_for(
+                        asyncio.to_thread(old_client.close), timeout=2.0
+                    )
+                except Exception as exc:  # pragma: no cover
+                    LOGGER.debug("closing exhausted eltdx client failed: %s", exc)
+            return True
+
+
+async def _rpc_call(
+    gateway: "_Gateway",
+    method: str,
+    params: Any,
+) -> Any:
+    """RPC with channel-closed detection.
+
+    The pump only runs while a WS quote subscriber exists, so a dead runtime
+    must also be visible on the plain HTTP/WS request path.
+    """
+
+    try:
+        return await asyncio.to_thread(gateway.call_json, method, params)
+    except Exception as exc:
+        if _is_rebuildable(exc) and await gateway._holder.rebuild(f"rpc {method}: {exc}"):
+            # Retry once on the fresh runtime: the caller sees a successful
+            # /rpc instead of a one-off error after the outage.
+            return await asyncio.to_thread(gateway.call_json, method, params)
+        raise
+
+
+def _as_holder(client: TdxClient | _ClientHolder) -> _ClientHolder:
+    """Accept either a shared holder or a bare client (test/backward compat)."""
+
+    return client if isinstance(client, _ClientHolder) else _ClientHolder(client)
 
 
 class GatewayRequestError(ValueError):
@@ -125,8 +292,8 @@ class _QuoteSubscriber:
 class _QuoteHub:
     """Share one SDK subscription and fan out updates on the event loop."""
 
-    def __init__(self, client: TdxClient) -> None:
-        self._client = client
+    def __init__(self, holder: TdxClient | _ClientHolder) -> None:
+        self._holder = _as_holder(holder)
         self._subscribers: dict[str, _QuoteSubscriber] = {}
         self._lock = asyncio.Lock()
         self._pump_task: asyncio.Task[None] | None = None
@@ -147,7 +314,7 @@ class _QuoteHub:
             raise
 
     def _activate(self, codes):
-        subscription = self._client.quotes.subscribe(codes, self._updates.append)
+        subscription = self._holder.client.quotes.subscribe(codes, self._updates.append)
         try:
             page = subscription.activate()
         except BaseException:
@@ -186,7 +353,7 @@ class _QuoteHub:
         subscription_id = uuid.uuid4().hex
         async with self._lock:
             combined = tuple(dict.fromkeys((*self._active_codes, *normalized)))
-            transport = getattr(self._client.quotes, "_transport", None)
+            transport = getattr(self._holder.client.quotes, "_transport", None)
             capacity = getattr(transport, "pool_size", 1)
             if len(combined) > capacity * 100:
                 raise GatewayRequestError("quote subscriptions exceed available pool slots")
@@ -250,10 +417,13 @@ class _QuoteHub:
                             code for sub in self._subscribers.values() for code in sorted(sub.codes)
                         ))
                         await self._worker(self._replace_subscription, codes)
+                    _raise_forced_channel_closed()
                     await self._worker(self._subscription.run_once, timeout=0.5)
                 except Exception as exc:
                     delay = 0.1
                     LOGGER.warning("eltdx quote subscription failed: %s", exc)
+                    if _is_rebuildable(exc):
+                        await self._holder.rebuild(f"push poll: {exc}")
                     for subscriber in self._subscribers.values():
                         subscriber.session.send_event_nowait({
                             "event": "error", "subscription_id": subscriber.subscription_id,
@@ -275,8 +445,14 @@ class _QuoteHub:
 class _Gateway:
     """Method resolver and JSON conversion shared by both transports."""
 
-    def __init__(self, client: TdxClient) -> None:
-        self.client = client
+    def __init__(self, holder: TdxClient | _ClientHolder) -> None:
+        self._holder = _as_holder(holder)
+
+    @property
+    def client(self) -> TdxClient:
+        """Always resolve the *current* client (never cache a dead one)."""
+
+        return self._holder.client
 
     def call(
         self,
@@ -363,6 +539,7 @@ def create_app(
     server_count: int = DEFAULT_SERVER_COUNT,
     connections_per_server: int | None = None,
     heartbeat_interval: float | None = 30.0,
+    client_factory: Callable[[], TdxClient] | None = None,
 ) -> Any:
     """Create the optional FastAPI application.
 
@@ -383,32 +560,45 @@ def create_app(
 
     runtime_client = client
     owns_client = client is None
+    holder: _ClientHolder | None = None
     gateway: _Gateway | None = None
     hub: _QuoteHub | None = None
 
+    def make_client() -> TdxClient:
+        if client_factory is not None:
+            return client_factory()
+        return TdxClient(
+            host=host,
+            hosts=hosts,
+            timeout=timeout,
+            pool_size=pool_size,
+            server_count=server_count,
+            connections_per_server=connections_per_server,
+            heartbeat_interval=heartbeat_interval,
+        )
+
     @asynccontextmanager
     async def lifespan(_app: Any):
-        nonlocal runtime_client, gateway, hub
+        nonlocal runtime_client, holder, gateway, hub
         if runtime_client is None:
-            runtime_client = TdxClient(
-                host=host,
-                hosts=hosts,
-                timeout=timeout,
-                pool_size=pool_size,
-                server_count=server_count,
-                connections_per_server=connections_per_server,
-                heartbeat_interval=heartbeat_interval,
-            )
+            runtime_client = make_client()
             await asyncio.to_thread(runtime_client.connect)
-        gateway = _Gateway(runtime_client)
-        hub = _QuoteHub(runtime_client)
+        holder = _ClientHolder(
+            runtime_client,
+            factory=make_client if (owns_client or client_factory is not None) else None,
+            close_at_shutdown=owns_client or client_factory is not None,
+        )
+        _app.state.client_holder = holder
+        gateway = _Gateway(holder)
+        hub = _QuoteHub(holder)
         try:
             yield
         finally:
             assert hub is not None
+            assert holder is not None
+            holder.mark_closed()
             await hub.close()
-            if owns_client and runtime_client is not None:
-                await asyncio.to_thread(runtime_client.close)
+            holder.close_current()
 
     app = FastAPI(
         title="eltdx HTTP/WebSocket gateway",
@@ -446,8 +636,8 @@ def create_app(
     async def rpc(body: Any = Body(...)) -> Any:
         try:
             request = _parse_request(body)
-            result = await asyncio.to_thread(
-                active_gateway().call_json, request.method, request.params
+            result = await _rpc_call(
+                active_gateway(), request.method, request.params
             )
             return {
                 "id": request.request_id,
@@ -478,10 +668,8 @@ def create_app(
                     elif request.method == _UNSUBSCRIBE_METHOD:
                         result = await _unsubscribe(hub, request.params)
                     else:
-                        result = await asyncio.to_thread(
-                            active_gateway().call_json,
-                            request.method,
-                            request.params,
+                        result = await _rpc_call(
+                            active_gateway(), request.method, request.params
                         )
                     await session.send(
                         {
