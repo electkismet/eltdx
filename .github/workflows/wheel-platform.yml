@@ -15,6 +15,9 @@ on:
       deployment-target:
         type: string
         default: ""
+      run-installed-smoke:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,7 +56,7 @@ jobs:
           if-no-files-found: error
 
   installed-linux:
-    if: startsWith(inputs.platform, 'linux-')
+    if: ${{ inputs.run-installed-smoke && startsWith(inputs.platform, 'linux-') }}
     needs: build
     strategy:
       fail-fast: false
@@ -82,7 +85,7 @@ jobs:
           if-no-files-found: error
 
   installed-desktop:
-    if: ${{ !startsWith(inputs.platform, 'linux-') }}
+    if: ${{ inputs.run-installed-smoke && !startsWith(inputs.platform, 'linux-') }}
     needs: build
     strategy:
       fail-fast: false

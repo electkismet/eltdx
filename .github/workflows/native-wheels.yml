@@ -2,6 +2,12 @@ name: Native wheels
 
 on:
   workflow_call:
+    inputs:
+      run-installed-smoke:
+        description: Run installed-wheel smoke tests against external services
+        required: false
+        type: boolean
+        default: false
     outputs:
       artifact-name:
         description: Aggregated release artifact name
@@ -44,6 +50,7 @@ jobs:
       runner: ${{ matrix.runner }}
       target: ${{ matrix.target }}
       deployment-target: ${{ matrix.deployment-target || '' }}
+      run-installed-smoke: ${{ inputs.run-installed-smoke }}
 
   sdist:
     name: Source distribution
