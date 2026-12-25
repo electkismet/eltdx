@@ -132,7 +132,7 @@ def test_catalog_labels_every_multi_call_entry() -> None:
 
 def test_market_news_catalog_entries_link_complete_individual_docs() -> None:
     catalog = _catalog()
-    assert catalog["release"]["mcp_tools"] == 35
+    assert catalog["release"]["mcp_tools"] == 36
     items = {item["id"]: item for item in catalog["items"]}
     for item_id, method in (
         ("f10-market-news", "market_news"),

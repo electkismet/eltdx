@@ -77,7 +77,7 @@ eltdx 提供 Python 和 Rust 两套通达信行情与数据接口。支持 A 股
 | **A 股常用榜单**<br>每日股本、涨跌停价、实时榜单、连板天梯和题材强度 | Python&nbsp;[`client.helpers.realtime_rank()`](docs/helpers/A股常用封装.md)<br>Rust&nbsp;[`client.helpers().realtime_rank()`](docs/rust-sdk/realtime-rank.md) | `7709` + Helpers |
 | **服务器文件**<br>按分块自动下载并合并完整文件 | Python&nbsp;[`client.resources.download_file()`](docs/methods/7709-服务器文件下载.md)<br>Rust&nbsp;[`client.resources().download_complete()`](docs/rust-sdk/server-download.md) | `7709 原生协议` |
 | **连接与并发**<br>主站测速、连接池、心跳、固定连接、推送、缓存和诊断 | Python&nbsp;[`TdxClient()`](docs/METHOD_REFERENCE.md#tdxclient)<br>Rust&nbsp;[`TdxClient::builder()`](docs/rust-sdk/index.md) | `Rust Engine` |
-| **MCP 工具服务**<br>35 个工具和 8 份文档，涵盖行情、竞价、F10 和宏观数据等 | Python&nbsp;[`eltdx-mcp`](docs/MCP.md#安装和启动)<br>Rust&nbsp;[`eltdx-mcp`](#从源码构建-rust-工具) | `MCP` |
+| **MCP 工具服务**<br>36 个工具和 8 份文档，涵盖行情、竞价、F10 和宏观数据等 | Python&nbsp;[`eltdx-mcp`](docs/MCP.md#安装和启动)<br>Rust&nbsp;[`eltdx-mcp`](#从源码构建-rust-工具) | `MCP` |
 | **跨语言网关**<br>通过 HTTP JSON、WebSocket RPC 和实时订阅供其他语言调用 | Python&nbsp;[`eltdx-http`](docs/HTTP_GATEWAY.md)<br>Rust&nbsp;[`eltdx-http`](#从源码构建-rust-工具) | `HTTP / WebSocket` |
 
 [Python 接口目录](https://electkismet.github.io/eltdx/) · [Rust 接口目录](https://electkismet.github.io/eltdx/?lang=rust) · [Rust SDK 指南](docs/rust-sdk/index.md)
