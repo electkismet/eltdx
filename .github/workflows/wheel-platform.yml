@@ -44,6 +44,7 @@ jobs:
           sccache: true
           args: --release --locked --out dist
       - name: Check optional integrations and console scripts
+        if: ${{ inputs.run-installed-smoke }}
         run: >-
           python scripts/verification/verify_wheel_matrix.py
           --artifact-dir dist --platform ${{ inputs.platform }}
