@@ -71,8 +71,17 @@ impl HelperService {
             .map_err(allocation_error)?;
         let mut securities = HashMap::new();
         if query.include_security() {
-            for market in markets {
-                let (source, hit) = self.profile_catalog(&context, market)?;
+            let helper = self.clone();
+            let catalogs_by_market = crate::scheduling::map_ordered(
+                &Arc::new(context.clone()),
+                self.config.pool_size(),
+                markets,
+                move |_, market, context| {
+                    let result = helper.profile_catalog(context, market)?;
+                    Ok((market, result))
+                },
+            )?;
+            for (market, (source, hit)) in catalogs_by_market {
                 let status = if source.result.is_ok() {
                     EnrichmentStatus::Succeeded
                 } else {

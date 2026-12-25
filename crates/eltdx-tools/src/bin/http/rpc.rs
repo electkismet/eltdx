@@ -46,6 +46,10 @@ impl RpcError {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, "RuntimeError", message)
     }
 
+    pub fn busy(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::SERVICE_UNAVAILABLE, "GatewayBusyError", message)
+    }
+
     fn unknown(method: &str) -> Self {
         Self::new(
             StatusCode::NOT_FOUND,

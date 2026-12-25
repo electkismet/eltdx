@@ -41,6 +41,8 @@ pub struct F10ClientBuilder {
     headers: Option<Vec<Header>>,
     prefer_ipv4: bool,
     timeout: Duration,
+    max_concurrency: NonZeroUsize,
+    pool_idle_timeout: Duration,
     max_response_bytes: NonZeroU64,
     max_encoded_bytes: NonZeroU64,
     max_operation_bytes: NonZeroU64,
@@ -67,6 +69,8 @@ impl F10ClientBuilder {
             headers: None,
             prefer_ipv4: true,
             timeout: Duration::from_secs(8),
+            max_concurrency: NonZeroUsize::new(4).unwrap_or(NonZeroUsize::MIN),
+            pool_idle_timeout: Duration::from_secs(30),
             max_response_bytes: NonZeroU64::new(16 * 1024 * 1024).unwrap_or(NonZeroU64::MIN),
             max_encoded_bytes: NonZeroU64::new(16 * 1024 * 1024).unwrap_or(NonZeroU64::MIN),
             max_operation_bytes: NonZeroU64::new(64 * 1024 * 1024).unwrap_or(NonZeroU64::MIN),
@@ -104,6 +108,14 @@ impl F10ClientBuilder {
     }
     pub fn with_timeout(mut self, value: Duration) -> Self {
         self.timeout = value;
+        self
+    }
+    pub fn with_max_concurrency(mut self, value: NonZeroUsize) -> Self {
+        self.max_concurrency = value;
+        self
+    }
+    pub fn with_pool_idle_timeout(mut self, value: Duration) -> Self {
+        self.pool_idle_timeout = value;
         self
     }
     pub fn with_max_response_bytes(mut self, value: NonZeroU64) -> Self {
@@ -165,7 +177,12 @@ impl F10ClientBuilder {
         config.base_url = checked_url(&self.base_url)?;
         config.ladder_url = checked_url(&self.ladder_url)?;
         config.international_url = checked_url(&self.international_url)?;
-        for duration in [self.timeout, self.close_timeout, self.cleanup_timeout] {
+        for duration in [
+            self.timeout,
+            self.pool_idle_timeout,
+            self.close_timeout,
+            self.cleanup_timeout,
+        ] {
             if duration.is_zero() || Instant::now().checked_add(duration).is_none() {
                 return Err(Error::new(
                     ErrorKind::InvalidArgument,
@@ -219,6 +236,8 @@ impl F10ClientBuilder {
         }
         config.prefer_ipv4 = self.prefer_ipv4;
         config.timeout = self.timeout;
+        config.max_concurrency = self.max_concurrency;
+        config.pool_idle_timeout = self.pool_idle_timeout;
         config.max_response_bytes = self.max_response_bytes;
         config.max_encoded_bytes = self.max_encoded_bytes;
         config.max_operation_bytes = self.max_operation_bytes;
@@ -270,8 +289,9 @@ impl F10ClientBuilder {
                 diagnostics,
                 local_date_clock: self.local_date_clock,
                 connected: AtomicBool::new(false),
-                gate: Arc::new(super::worker::Concurrency::new(4)),
+                gate: Arc::new(super::worker::Concurrency::new(self.max_concurrency.get())),
                 connect_gate: Arc::new(super::worker::Concurrency::new(1)),
+                workers: super::worker::Pool::new(self.max_concurrency.get()),
             }),
         })
     }
@@ -287,6 +307,7 @@ pub(crate) struct F10Inner {
     connected: AtomicBool,
     gate: Arc<super::worker::Concurrency>,
     connect_gate: Arc<super::worker::Concurrency>,
+    workers: super::worker::Pool,
 }
 
 /// An independent F10 owner. Clones share its lifetime and irreversible close.
@@ -336,6 +357,7 @@ impl F10Client {
             .begin_child(crate::operation::ChildPurpose::Required, None)?
             .into_transport_authorization();
         let reply = super::worker::Job::execute(
+            &self.inner.workers,
             self.inner.config.clone(),
             super::worker::Work::Connect(self.inner.config.base_url.clone()),
             authorization,
@@ -386,6 +408,7 @@ impl F10Client {
                 .begin_child(ChildPurpose::Required, None)?
                 .into_transport_authorization();
             let reply = super::worker::Job::execute(
+                &self.inner.workers,
                 self.inner.config.clone(),
                 super::worker::Work::Post {
                     url: self.inner.config.request_url(query.entry()),
@@ -436,6 +459,10 @@ impl F10Client {
                 &mut || context.check_boundary(TimeoutPhase::Decode),
             )?;
             self.record_endpoint(reply.url)?;
+            context.check_boundary(TimeoutPhase::Decode)?;
+            if let Some(reuse) = reply.reuse {
+                reuse.accept();
+            }
             Ok(response)
         })();
         result.map_err(|error| {
@@ -519,5 +546,33 @@ mod tests {
         assert_eq!(client.config().headers()[2].name(), "X-Test");
         assert_eq!(client.config().ladder_url(), "http://localhost:2/ladder");
         client.close()
+    }
+    #[test]
+    fn concurrency_defaults_to_four_and_accepts_independent_capacity() -> Result<()> {
+        let default = F10Client::builder().build()?;
+        assert_eq!(default.config().max_concurrency().get(), 4);
+        assert_eq!(
+            default.config().pool_idle_timeout(),
+            Duration::from_secs(30)
+        );
+        default.close()?;
+        let client = F10Client::builder()
+            .with_max_concurrency(NonZeroUsize::MIN)
+            .build()?;
+        assert_eq!(client.config().max_concurrency().get(), 1);
+        client.close()
+    }
+    #[test]
+    fn idle_timeout_must_be_positive_and_fit_the_monotonic_clock() {
+        for timeout in [Duration::ZERO, Duration::MAX] {
+            assert_eq!(
+                F10Client::builder()
+                    .with_pool_idle_timeout(timeout)
+                    .build()
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::InvalidArgument
+            );
+        }
     }
 }

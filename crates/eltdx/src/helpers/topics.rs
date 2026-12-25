@@ -450,12 +450,24 @@ impl HelperService {
         query: &StockTopicsQuery,
         context: &OperationContext,
     ) -> Result<StockTopics> {
-        let mut ids = self
-            .f10
-            .endpoint_call(&TopicIdsQuery::new(query.code.clone()).to_call()?, context)?;
-        let mut hot = self
-            .f10
-            .endpoint_call(&HotTopicsQuery::new(query.code.clone()).to_call()?, context)?;
+        let client = self.f10.clone();
+        let calls = vec![
+            TopicIdsQuery::new(query.code.clone()).to_call()?,
+            HotTopicsQuery::new(query.code.clone()).to_call()?,
+        ];
+        let mut responses = crate::scheduling::map_ordered(
+            &std::sync::Arc::new(context.clone()),
+            self.f10.config().max_concurrency().get().min(2),
+            calls,
+            move |_, call, context| client.endpoint_call(&call, context),
+        )?
+        .into_iter();
+        let mut ids = responses
+            .next()
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "topic IDs result is missing"))?;
+        let mut hot = responses
+            .next()
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "hot topics result is missing"))?;
         let ids_rows = ids.take_first_rows();
         let hot_rows = hot.take_first_rows();
         let count = ids_rows

@@ -92,6 +92,7 @@ fn routed(address: SocketAddr) -> eltdx::f10::F10ClientBuilder {
     F10Client::builder()
         .with_base_url(format!("http://{address}/"))
         .with_timeout(Duration::from_secs(2))
+        .with_max_concurrency(std::num::NonZeroUsize::MIN)
 }
 
 #[test]
@@ -299,6 +300,68 @@ fn stock_topics_merge_both_sources_in_discovery_order_with_last_source_raw() -> 
     assert_eq!(result.meta().sources().len(), 2);
     client.close()?;
     worker.join().map_err(|_| "topic fixture panicked")??;
+    Ok(())
+}
+
+#[test]
+fn stock_topic_sources_run_concurrently_and_keep_source_order() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let address = listener.local_addr()?;
+    listener.set_nonblocking(true)?;
+    let worker = thread::spawn(move || -> TestResult {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut requests = Vec::new();
+        for _ in 0..2 {
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            };
+            stream.set_nonblocking(false)?;
+            let request = receive(&mut stream)?;
+            requests.push((stream, request));
+        }
+        for (mut stream, request) in requests.into_iter().rev() {
+            let reply = if String::from_utf8_lossy(&request).contains("tdxf10_gg_comreq") {
+                r#"{"ErrorCode":0,"ResultSets":[{"ColName":["t001","t002"],"Content":[["1","first"]]}]}"#
+            } else {
+                r#"{"ErrorCode":0,"ResultSets":[{"ColName":["id","ztmc"],"Content":[[2,"second"]]}]}"#
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                reply.len(),
+                reply
+            )?;
+        }
+        Ok(())
+    });
+    let client = TdxClient::builder()
+        .f10(routed(address).with_max_concurrency(std::num::NonZeroUsize::new(2).unwrap()))
+        .build()?;
+    let result = client.helpers().stock_topics(
+        &eltdx::StockTopicsQuery::new(code()?),
+        &OperationOptions::default(),
+    )?;
+    assert_eq!(
+        result
+            .topics()
+            .iter()
+            .map(|topic| topic.topic_id())
+            .collect::<Vec<_>>(),
+        vec![Some("1"), Some("2")]
+    );
+    client.close()?;
+    worker
+        .join()
+        .map_err(|_| "parallel topic fixture panicked")??;
     Ok(())
 }
 

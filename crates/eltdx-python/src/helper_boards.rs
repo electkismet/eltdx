@@ -299,6 +299,9 @@ pub fn board_download(
     refresh: Bound<'_, PyAny>,
     names: Bound<'_, PyAny>,
 ) -> PyResult<()> {
+    let jobs = PyList::empty(py);
+    let targets = PyList::empty(py);
+    let client = service.getattr("_client")?;
     for name in names.try_iter()? {
         py.check_signals()?;
         let name = name?;
@@ -308,15 +311,27 @@ pub fn board_download(
         if target.call_method0("exists")?.is_truthy()? && !refresh.is_truthy()? {
             continue;
         }
-        let payload = match service
-            .getattr("_client")
-            .and_then(|client| client.getattr("resources"))
-            .and_then(|resources| resources.call_method1("download_file", (name,)))
+        let download = match client
+            .getattr("resources")
+            .and_then(|resources| resources.getattr("download_file"))
         {
-            Ok(payload) => payload,
+            Ok(download) => download,
             Err(error) if error.is_instance_of::<PyException>(py) => continue,
             Err(error) => return Err(error),
         };
+        targets.append(target)?;
+        jobs.append((download, (name,), PyDict::new(py)))?;
+    }
+    let responses = crate::batch::call_results(py, &client, &jobs, true)?;
+    for pair in py
+        .import("builtins")?
+        .getattr("zip")?
+        .call1((targets, responses))?
+        .try_iter()?
+    {
+        let pair = pair?;
+        let target = pair.get_item(0)?;
+        let payload = pair.get_item(1)?;
         if (payload.is_instance_of::<PyBytes>() || payload.is_instance_of::<PyByteArray>())
             && payload.is_truthy()?
         {
@@ -336,23 +351,38 @@ pub fn board_security(
     markets: Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
     let result = PyDict::new(py);
+    let jobs = PyList::empty(py);
+    let requested = PyList::empty(py);
+    let client = service.getattr("_client")?;
     for market in ["sz", "sh", "bj"] {
-        let rows = match service
-            .getattr("_client")
-            .and_then(|client| client.getattr("codes"))
-            .and_then(|codes| codes.call_method1("all", (market,)))
+        let getter = match client
+            .getattr("codes")
+            .and_then(|codes| codes.getattr("all"))
         {
-            Ok(rows) => rows,
-            Err(error) if error.is_instance_of::<PyException>(py) => PyTuple::empty(py).into_any(),
+            Ok(getter) => getter,
+            Err(error) if error.is_instance_of::<PyException>(py) => continue,
             Err(error) => return Err(error),
         };
+        requested.append(market)?;
+        jobs.append((getter, (market,), PyDict::new(py)))?;
+    }
+    let responses = crate::batch::call_results(py, &client, &jobs, true)?;
+    for pair in py
+        .import("builtins")?
+        .getattr("zip")?
+        .call1((requested, responses))?
+        .try_iter()?
+    {
+        let pair = pair?;
+        let market = pair.get_item(0)?;
+        let rows = pair.get_item(1)?;
         if rows.is_truthy()? {
             for row in rows.try_iter()? {
                 let row = row?;
                 let id = py.import("builtins")?.getattr("getattr")?.call1((
                     &row,
                     "market_id",
-                    markets.get_item(market)?,
+                    markets.get_item(&market)?,
                 ))?;
                 let code = py
                     .import("builtins")?
@@ -1124,6 +1154,8 @@ pub fn board_snapshot_batches(
 ) -> PyResult<Py<PyAny>> {
     let result = PyList::empty(py);
     let builtin = py.import("builtins")?;
+    let jobs = PyList::empty(py);
+    let client = service.getattr("_client")?;
     for start in builtin
         .getattr("range")?
         .call1((0, codes.len()?, &size))?
@@ -1136,10 +1168,14 @@ pub fn board_snapshot_batches(
             .getattr("add")?
             .call1((&start, &size))?;
         let part = slice(&codes, start, end)?;
-        let page = service
-            .getattr("_client")?
-            .getattr("quotes")?
-            .call_method1("get_snapshots", (part,))?;
+        jobs.append((
+            client.getattr("quotes")?.getattr("get_snapshots")?,
+            (part,),
+            PyDict::new(py),
+        ))?;
+    }
+    for page in crate::batch::call_results(py, &client, &jobs, false)?.try_iter()? {
+        let page = page?;
         if page.is_instance_of::<PyList>() || page.is_instance_of::<PyTuple>() {
             result.call_method1("extend", (page,))?;
         }

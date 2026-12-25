@@ -33,6 +33,23 @@ def test_packaged_docs_match_authoritative_root() -> None:
     assert differences(SOURCE, DESTINATION) == ()
 
 
+@pytest.mark.parametrize("root", [SOURCE, DESTINATION])
+def test_connection_layout_links_use_the_explicit_anchor(root: Path) -> None:
+    anchor = "custom-connection-layout"
+    layout = (root / "concurrency.md").read_text(encoding="utf-8")
+    assert f"{{#{anchor}}}" in layout
+    for relative in (
+        "HTTP_GATEWAY.md",
+        "MCP.md",
+        "rust-sdk/index.md",
+        "rust-sdk/public-api.md",
+        "rust-sdk/user-guide.md",
+    ):
+        text = (root / relative).read_text(encoding="utf-8")
+        assert f"concurrency.md#{anchor}" in text, relative
+        assert "concurrency.md#自定义服务器和连接" not in text, relative
+
+
 def test_docs_have_no_broken_relative_links() -> None:
     """所有文档的相对 ``.md`` 链接必须可达。
 

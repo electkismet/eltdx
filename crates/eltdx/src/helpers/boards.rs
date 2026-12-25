@@ -370,9 +370,23 @@ impl HelperService {
             }
             return Ok((rows, ResultMeta::default().with_diagnostic(diagnostic)));
         }
-        for chunk in ids.chunks(80) {
+        let chunks = ids.chunks(80).map(<[SecurityId]>::to_vec).collect();
+        let batches = crate::scheduling::map_ordered(
+            &std::sync::Arc::new(context.clone()),
+            self.config.pool_size(),
+            chunks,
+            move |_, chunk: Vec<SecurityId>, context| {
+                let result =
+                    quotes.snapshots_in_context(context, &chunk, MissingPolicy::AllowPartial, 80);
+                if let Err(error) = &result {
+                    optional_failure(context, error)?;
+                }
+                Ok((chunk, result))
+            },
+        )?;
+        for (chunk, result) in batches {
             context.check_boundary(TimeoutPhase::Admission)?;
-            match quotes.snapshots_in_context(context, chunk, MissingPolicy::AllowPartial, 80) {
+            match result {
                 Ok(batch) => {
                     if batch.len() != chunk.len() {
                         return Err(internal("board snapshot batch lost input occurrences"));
@@ -434,7 +448,7 @@ impl HelperService {
                     optional_failure(context, &error)?;
                     let diagnostic = failed_diagnostic("hq.quotes", "boards.quotes", &error);
                     metas.push(ResultMeta::default().with_diagnostic(diagnostic.clone()));
-                    for id in chunk {
+                    for id in &chunk {
                         rows.insert(
                             id.clone(),
                             Supplement {

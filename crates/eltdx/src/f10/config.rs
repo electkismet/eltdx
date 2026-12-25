@@ -144,6 +144,8 @@ pub struct F10Config {
     pub(crate) headers: Vec<Header>,
     pub(crate) prefer_ipv4: bool,
     pub(crate) timeout: Duration,
+    pub(crate) max_concurrency: NonZeroUsize,
+    pub(crate) pool_idle_timeout: Duration,
     pub(crate) max_response_bytes: NonZeroU64,
     pub(crate) max_encoded_bytes: NonZeroU64,
     pub(crate) max_operation_bytes: NonZeroU64,
@@ -165,6 +167,8 @@ impl F10Config {
             ],
             prefer_ipv4: true,
             timeout: Duration::from_secs(8),
+            max_concurrency: NonZeroUsize::new(4).ok_or_else(internal_limit)?,
+            pool_idle_timeout: Duration::from_secs(30),
             max_response_bytes: NonZeroU64::new(16 * 1024 * 1024).ok_or_else(internal_limit)?,
             max_encoded_bytes: NonZeroU64::new(16 * 1024 * 1024).ok_or_else(internal_limit)?,
             max_operation_bytes: NonZeroU64::new(64 * 1024 * 1024).ok_or_else(internal_limit)?,
@@ -192,6 +196,12 @@ impl F10Config {
     }
     pub fn timeout(&self) -> Duration {
         self.timeout
+    }
+    pub fn max_concurrency(&self) -> NonZeroUsize {
+        self.max_concurrency
+    }
+    pub fn pool_idle_timeout(&self) -> Duration {
+        self.pool_idle_timeout
     }
     pub fn max_response_bytes(&self) -> NonZeroU64 {
         self.max_response_bytes

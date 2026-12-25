@@ -45,6 +45,18 @@ Windows 上找不到脚本时，可以直接指定安装 `eltdx` 的 Python：
 
 服务只使用 stdio，不开启 HTTP 端口。标准输出属于 MCP 协议通道，运行日志应写入标准错误。
 
+## Rust 服务器和连接配置
+
+Rust `eltdx-mcp` 支持自定义连接布局。默认每个缓存行情客户端的连接池为 4，`--max-concurrent-requests` 默认 4，F10 使用独立并发上限。
+
+- `--server-count` 配置使用的服务器数量，`--connections-per-server` 配置每台连接数。
+- `--pool-size` 可以直接指定总连接数，同时指定每台数量时会校验一致性。
+- `--tdx-hosts` 接受逗号分隔的候选地址，`--tdx-host` 接受单个地址，两者互斥。工具调用中的 `host` 优先于全局候选表，并作为缓存客户端的地址配置。
+- `--runtime-workers`、`--connect-concurrency` 和 `--connect-concurrency-per-host` 分别调整网络运行时线程、总建连并发和每台建连并发。
+- `--max-connections-per-host` 限制每个池的单台连接数，`--max-connections` 限制同一客户端跨 HQ 池的物理连接总数。
+
+例如使用 `--server-count 3 --connections-per-server 5`，有至少三个不同候选地址时总容量为 15。使用 `--server-count 3 --pool-size 7` 时初始计划为 3、2、2。连接数可自定义为符合容量约束的正整数。显式布局会替代默认四条连接，缓存复用保留该布局。专用池、固定来源和故障切换规则见 [并发与速度配置](concurrency.md#custom-connection-layout)。
+
 ## 工具列表 {#mcp-tools}
 
 ### 7709 行情

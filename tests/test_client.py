@@ -45,6 +45,66 @@ def test_version_is_defined() -> None:
     assert __version__ == TARGET_PYTHON_VERSION
 
 
+def test_close_cleans_f10_and_other_domains_after_transport_failure(monkeypatch):
+    from eltdx.exceptions import TransportError
+
+    client = TdxClient(transport=InMemoryTransport(), probe_hosts=False)
+    failure = RuntimeError("transport close failed")
+    calls = []
+    close_f10 = client.f10.close
+
+    def close_transport():
+        calls.append("transport")
+        raise failure
+
+    def close_http():
+        calls.append("f10")
+        close_f10()
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(client.transport, "close", close_transport)
+        scoped.setattr(client.money_flow, "close", lambda: calls.append("money_flow"))
+        scoped.setattr(client.auctions, "_close", lambda: calls.append("auctions"))
+        scoped.setattr(client.f10, "close", close_http)
+        with pytest.raises(RuntimeError) as caught:
+            client.close()
+        assert caught.value is failure
+    assert calls == ["transport", "money_flow", "auctions", "f10"]
+    with pytest.raises(TransportError, match="closed"):
+        client.f10.params("CWServ.test")
+    client.close()
+
+
+@pytest.mark.parametrize("concurrency", [1, 4, 8])
+def test_f10_concurrency_is_configured_independently_from_hq(concurrency) -> None:
+    with TdxClient(
+        transport=InMemoryTransport(),
+        pool_size=1,
+        probe_hosts=False,
+        f10_max_concurrency=concurrency,
+    ) as client:
+        assert client.pool_size == 1
+        assert client.f10.max_concurrency == concurrency
+
+
+def test_from_hosts_preserves_independent_f10_capacity_without_connecting() -> None:
+    client = TdxClient.from_hosts(
+        hosts=["127.0.0.1:9"], pool_size=1, probe_hosts=False, f10_max_concurrency=8,
+    )
+    try:
+        assert client.pool_size == 1
+        assert client.f10.max_concurrency == 8
+        assert client.transport._engine is None
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("concurrency", [0, -1, True, 1.5])
+def test_client_rejects_invalid_f10_capacity(concurrency) -> None:
+    with pytest.raises(ValueError, match="f10_max_concurrency"):
+        TdxClient(transport=InMemoryTransport(), f10_max_concurrency=concurrency)
+
+
 def test_packaged_server_hosts_load_from_json() -> None:
     config = load_server_config()
 

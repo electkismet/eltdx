@@ -128,6 +128,7 @@ mod hosts;
 mod hq;
 mod operation;
 mod policy;
+mod scheduling;
 pub mod services;
 mod session;
 mod stats;

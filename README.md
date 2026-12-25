@@ -25,7 +25,7 @@
 </p>
 
 <a href="https://electkismet.github.io/eltdx/?lang=rust">
-  <img alt="eltdx Python 与 Rust 接口目录预览" src=".github/assets/eltdx-readme-banner-v3.4.2.png">
+  <img alt="eltdx Python 与 Rust 接口目录预览" src=".github/assets/eltdx-readme-banner-v3.4.3.png">
 </a>
 
 <p align="center">
@@ -46,7 +46,7 @@ eltdx 提供 Python 和 Rust 两套通达信行情与数据接口。支持 A 股
 
 感谢 [injoyai/tdx](https://github.com/injoyai/tdx) 及 [rainx/pytdx](https://github.com/rainx/pytdx) 的启发。
 
-本分支对应 [v3.4.2 双端正式版](docs/releases/v3.4.2.md)。[Python 安装](#安装-python) · [Rust 安装](#安装-rust) · [快速开始](#快速开始)
+本分支对应 [v3.4.3 双端正式版](docs/releases/v3.4.3.md)。[Python 安装](#安装-python) · [Rust 安装](#安装-rust) · [快速开始](#快速开始)
 
 ## 功能地图
 
@@ -400,6 +400,7 @@ with TdxClient(host="HOST:PORT", timeout=3) as client:
 | `server_count` | `1` | 使用的服务器数量 |
 | `connections_per_server` | `1` | 每台选中服务器建立的 TCP 连接数 |
 | `pool_size` | `1` | TCP/Slot 总数；显式同时传三者时，乘积必须一致 |
+| `f10_max_concurrency` | `4` | F10 HTTP 请求并发上限，与普通行情连接池独立 |
 | `runtime_workers` | 按 Slot 和逻辑 CPU 自动 | Rust Tokio Runtime 工作线程数 |
 | `max_connections_per_host` | 按初始分布自动 | 单台服务器的活动连接硬上限，重连时也遵守 |
 | `connect_concurrency` | `1` | 建立和握手 TCP 连接时的同时任务数；需要并发时显式提高 |
@@ -478,13 +479,13 @@ python scripts/smoke/export_auction_925_daily.py --code sz000001 --start 2026-04
 | 想查什么 | 文档入口 |
 | --- | --- |
 | 搜索全部功能和调用 | [Python 接口目录](https://electkismet.github.io/eltdx/) · [Rust 接口目录](https://electkismet.github.io/eltdx/?lang=rust) |
-| Rust 安装、示例与原生工具 | [Rust SDK](docs/rust-sdk/index.md) · [Rust API 参考](https://electkismet.github.io/eltdx/rust-api/3.4.2/eltdx/) |
+| Rust 安装、示例与原生工具 | [Rust SDK](docs/rust-sdk/index.md) · [Rust API 参考](https://electkismet.github.io/eltdx/rust-api/3.4.3/eltdx/) |
 | 常用场景和可复制示例 | [Helpers](docs/helpers/README.md) · [示例](docs/EXAMPLES.md) |
 | 方法参数、返回字段和完整 API | [方法手册](docs/METHOD_REFERENCE.md) · [字段手册](docs/FIELD_REFERENCE.md) · [API 参考](docs/API_REFERENCE.md) |
 | 底层协议和 F10 Entry | [7709 命令](docs/COMMANDS_7709.md) · [7615 F10](docs/F10_7615.md) |
 | 连接、测速、并发和故障排查 | [调试指南](docs/DEBUG_GUIDE.md) · [架构](docs/ARCHITECTURE.md) |
 | MCP 安装、工具和资源 | [MCP 文档](docs/MCP.md) |
-| 当前版本、变更和旧 API 迁移 | [v3.4.2](docs/releases/v3.4.2.md) · [变更记录](docs/CHANGELOG.md) · [迁移说明](docs/MIGRATION_FROM_OLD.md) |
+| 当前版本、变更和旧 API 迁移 | [v3.4.3](docs/releases/v3.4.3.md) · [变更记录](docs/CHANGELOG.md) · [迁移说明](docs/MIGRATION_FROM_OLD.md) |
 
 ## 常用问题
 

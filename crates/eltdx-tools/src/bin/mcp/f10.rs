@@ -382,8 +382,7 @@ fn macro_tool(name: &str, args: &Value, options: &OperationOptions) -> Result<Va
                 let bars = MacroBarsQuery::new(code.clone())
                     .and_then(|query| query.with_period(period))
                     .and_then(|query| query.with_count(800))
-                    .and_then(|query| client.macro_bars(&query, options))
-                    .unwrap_or_default();
+                    .and_then(|query| client.macro_bars(&query, options))?;
                 let bars = bars
                     .iter()
                     .map(|bar| {
@@ -406,9 +405,14 @@ fn with_macro_client(operation: impl FnOnce(&MacExClient) -> Result<Value>) -> R
     let client = eltdx_tools::mac_ex::configure_login(builder)?.build()?;
     let result = operation(&client);
     let closed = client.close();
-    let value = result?;
-    closed?;
-    Ok(value)
+    match (result, closed) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(error.into()),
+        (Err(error), Err(cleanup)) => {
+            Err(format!("macro operation failed ({error}) and cleanup failed ({cleanup})").into())
+        }
+    }
 }
 
 fn macro_quote_value(quote: &Quote, index: usize, field: u8) -> Option<f32> {

@@ -22,13 +22,19 @@ def _recover_finance_native(codes, query, *, on_missing):
     responses, missing, recovered = native.recover_finance(
         codes, query, FinanceBatch, normalize_code, ProtocolError
     )
+    return _finance_from_native(codes, responses, missing, recovered, on_missing=on_missing, stacklevel=4)
+
+
+def _finance_from_native(codes, responses, missing, recovered, *, on_missing, stacklevel=3):
+    from eltdx.transport.native import native_module
+
     if missing:
         if on_missing == "raise":
             raise MissingCodesError(missing)
-        warnings.warn("batch skipped missing codes: " + ", ".join(missing), MissingCodesWarning, stacklevel=3)
+        warnings.warn("batch skipped missing codes: " + ", ".join(missing), MissingCodesWarning, stacklevel=stacklevel)
     if not recovered:
         return responses[0]
-    return native.assemble_finance(codes, responses, normalize_code, FinanceBatch, deque)
+    return native_module().assemble_finance(codes, responses, normalize_code, FinanceBatch, deque)
 
 
 def recover_batch(codes, query, *, kind, on_missing):

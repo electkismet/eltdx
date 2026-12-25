@@ -4,6 +4,28 @@ use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyFloat, PyList, PyTuple};
 
+#[pyclass]
+struct FullQuoteQuery {
+    helper: Py<PyAny>,
+}
+
+#[pymethods]
+impl FullQuoteQuery {
+    fn __call__(&self, py: Python<'_>, batch: Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let helper = self.helper.bind(py);
+        let page = helper
+            .getattr("_client")?
+            .getattr("quotes")?
+            .call_method1("get_snapshots", (&batch,))?;
+        if !page.is_instance_of::<PyList>() && !page.is_instance_of::<PyTuple>() {
+            return Ok((true, page).into_pyobject(py)?.into_any().unbind());
+        }
+        let snapshots = PyList::new(py, page.try_iter()?.collect::<PyResult<Vec<_>>>()?)?;
+        let merged = helper.call_method1("_merge_quote_depths", (snapshots, batch))?;
+        Ok((false, merged).into_pyobject(py)?.into_any().unbind())
+    }
+}
+
 #[pyfunction]
 #[pyo3(signature = (helper, category, sort_by, count, ascending, row_type, as_float, as_int))]
 #[allow(clippy::too_many_arguments)]
@@ -102,6 +124,13 @@ pub fn helper_full_quotes(
 ) -> PyResult<Py<PyAny>> {
     let results = PyList::empty(py);
     let indices = (0..codes.len()).collect::<Vec<_>>();
+    let jobs = PyList::empty(py);
+    let query = Py::new(
+        py,
+        FullQuoteQuery {
+            helper: helper.clone().unbind(),
+        },
+    )?;
     for chunk in eltdx::__python_compat::full_quote_chunks(&indices) {
         py.check_signals()?;
         let batch = PyList::new(
@@ -111,16 +140,15 @@ pub fn helper_full_quotes(
                 .map(|&index| codes.get_item(index))
                 .collect::<PyResult<Vec<_>>>()?,
         )?;
-        let page = helper
-            .getattr("_client")?
-            .getattr("quotes")?
-            .call_method1("get_snapshots", (&batch,))?;
-        if !page.is_instance_of::<PyList>() && !page.is_instance_of::<PyTuple>() {
-            return Ok(page.unbind());
+        jobs.append((query.clone_ref(py), (batch,), PyDict::new(py)))?;
+    }
+    let client = helper.getattr("_client")?;
+    for response in crate::batch::call_results(py, &client, &jobs, false)?.try_iter()? {
+        let response = response?;
+        if response.get_item(0)?.is_truthy()? {
+            return Ok(response.get_item(1)?.unbind());
         }
-        let snapshots = PyList::new(py, page.try_iter()?.collect::<PyResult<Vec<_>>>()?)?;
-        let merged = helper.call_method1("_merge_quote_depths", (snapshots, batch))?;
-        results.call_method1("extend", (merged,))?;
+        results.call_method1("extend", (response.get_item(1)?,))?;
     }
     Ok(results.into_any().unbind())
 }

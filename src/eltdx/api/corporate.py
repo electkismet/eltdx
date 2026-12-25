@@ -17,8 +17,9 @@ from eltdx.protocol.commands import command_code
 from eltdx.transport import PooledSocketTransport, SocketTransport
 from eltdx.transport.native import native_module
 
-from .base import ApiBase
-from ._batch import recover_batch, _recover_finance_native
+from .base import ApiBase, _native_batch_methods
+from ._scheduling import rolling_results
+from ._batch import recover_batch, _finance_from_native, _recover_finance_native
 from . import _batch
 
 
@@ -60,21 +61,34 @@ class CorporateApi(ApiBase):
         if not codes:
             raise ValueError("codes must not be empty")
         chunks = native_module().batch_chunks(codes, batch_size)
+        if type(include_raw) is bool and self._can_native_batch(
+            CorporateApi, _NATIVE_CORPORATE_BATCH_METHODS, ThreadPoolExecutor,
+        ):
+            pages = self._transport._sdk_batch(
+                "capital_collect", command_code("capital_changes"),
+                [dict(codes=chunk, include_raw=include_raw) for chunk in chunks],
+                workers=self._batch_workers(len(chunks)),
+            )
+            return native_module().assemble_capital(
+                [page for chunk in pages for page in chunk], CapitalChangeBlock, CapitalChangeBatch,
+            )
 
         if len(chunks) == 1:
             responses = [
                 self._capital_changes_chunk(chunks[0], include_raw=include_raw)
             ]
         else:
-            with ThreadPoolExecutor(
-                max_workers=self._batch_workers(len(chunks))
+            with self._batch_executor(
+                self._batch_workers(len(chunks)), ThreadPoolExecutor,
             ) as executor:
                 responses = list(
-                    executor.map(
+                    response for _, response in rolling_results(
+                        executor,
+                        chunks,
                         lambda chunk: self._capital_changes_chunk(
                             chunk, include_raw=include_raw
                         ),
-                        chunks,
+                        self._batch_workers(len(chunks)),
                     )
                 )
 
@@ -147,15 +161,31 @@ class CorporateApi(ApiBase):
         on_missing: str = "raise",
     ):
         code_list = [codes] if isinstance(codes, str) else list(codes)
-        recovery = (_recover_finance_native
-                    if self._native_services and type(self) is CorporateApi
-                    and _batch._RECOVERY_REQUESTS == 32 else recover_batch)
-        recovery_kwargs = {} if recovery is _recover_finance_native else {"kind": "finance"}
-        batch = recovery(
-            code_list,
-            lambda part: self._execute("finance_batch", codes=part, include_raw=include_raw),
-            on_missing=on_missing, **recovery_kwargs,
-        )
+        if (
+            type(include_raw) is bool
+            and all(type(code) is str for code in code_list)
+            and _batch._RECOVERY_REQUESTS == 32
+            and self._can_native_batch(CorporateApi, _NATIVE_CORPORATE_BATCH_METHODS, ThreadPoolExecutor)
+        ):
+            if on_missing not in ("raise", "skip"):
+                raise ValueError("on_missing must be 'raise' or 'skip'")
+            (responses, missing, recovered), = self._transport._sdk_batch(
+                "finance_collect", command_code("finance_batch"),
+                [dict(codes=code_list, include_raw=include_raw)], workers=1,
+            )
+            batch = _finance_from_native(
+                code_list, responses, missing, recovered, on_missing=on_missing,
+            )
+        else:
+            recovery = (_recover_finance_native
+                        if self._native_services and type(self) is CorporateApi
+                        and _batch._RECOVERY_REQUESTS == 32 else recover_batch)
+            recovery_kwargs = {} if recovery is _recover_finance_native else {"kind": "finance"}
+            batch = recovery(
+                code_list,
+                lambda part: self._execute("finance_batch", codes=part, include_raw=include_raw),
+                on_missing=on_missing, **recovery_kwargs,
+            )
         if fields is None:
             return batch
         if not hasattr(batch, "records"):
@@ -183,3 +213,4 @@ def _validate_capital_change_batch_size(value: int) -> None:
 
 
 _ORIGINAL_FINANCE_SELECTOR = _select_finance_fields
+_NATIVE_CORPORATE_BATCH_METHODS = _native_batch_methods(CorporateApi)

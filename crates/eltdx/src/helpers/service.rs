@@ -168,56 +168,71 @@ impl HelperService {
         metas
             .try_reserve(ids.len().div_ceil(FULL_QUOTE_CHUNK) * 2)
             .map_err(allocation_error)?;
-        for (chunk_index, chunk) in full_quote_chunks(ids).enumerate() {
-            context.check_boundary(TimeoutPhase::Admission)?;
-            let primary = quotes.snapshots_in_context(
-                context,
-                chunk,
-                MissingPolicy::Error,
-                FULL_QUOTE_CHUNK,
-            )?;
-            let (rows, primary_meta) = primary.into_parts();
-            metas.push(primary_meta);
-            let depth = quotes.depth_in_context(context, chunk, ChildPurpose::Fallback);
-            // A shorter optional-source failure may degrade. Cancellation,
-            // owner closure or the outer absolute deadline must always escape.
-            if let Err(error) = &depth {
-                optional_failure(context, error)?;
-            }
-            let mut by_identity = HashMap::<SecurityId, VecDeque<Snapshot>>::new();
-            by_identity
-                .try_reserve(chunk.len())
-                .map_err(allocation_error)?;
-            let failure = match depth {
-                Ok(depth) => {
-                    let (_, updates, meta) = depth.into_parts();
-                    metas.push(meta);
-                    for update in updates {
-                        let bucket = by_identity.entry(update.id().clone()).or_default();
-                        bucket.try_reserve(1).map_err(allocation_error)?;
-                        bucket.push_back(update.snapshot().clone());
-                    }
-                    None
+        let helper = self.clone();
+        let chunks = full_quote_chunks(ids).map(<[SecurityId]>::to_vec).collect();
+        let results = crate::scheduling::map_ordered(
+            &Arc::new(context.clone()),
+            self.config.pool_size(),
+            chunks,
+            move |chunk_index, chunk: Vec<SecurityId>, context| {
+                context.check_boundary(TimeoutPhase::Admission)?;
+                let quotes = helper.quotes();
+                let mut items = Vec::new();
+                let mut metas = Vec::new();
+                let primary = quotes.snapshots_in_context(
+                    context,
+                    &chunk,
+                    MissingPolicy::Error,
+                    FULL_QUOTE_CHUNK,
+                )?;
+                let (rows, primary_meta) = primary.into_parts();
+                metas.push(primary_meta);
+                let depth = quotes.depth_in_context(context, &chunk, ChildPurpose::Fallback);
+                // A shorter optional-source failure may degrade. Cancellation,
+                // owner closure or the outer absolute deadline must always escape.
+                if let Err(error) = &depth {
+                    optional_failure(context, error)?;
                 }
-                Err(error) => Some(error),
-            };
-            for row in rows {
-                let (local_index, id, state) = row.into_parts();
-                let BatchItemState::Present(snapshot) = state else {
-                    return Err(Error::new(
-                        ErrorKind::MissingData,
-                        "full quote is missing its required snapshot",
-                    )
-                    .with_context("security", format!("{id}")));
+                let mut by_identity = HashMap::<SecurityId, VecDeque<Snapshot>>::new();
+                by_identity
+                    .try_reserve(chunk.len())
+                    .map_err(allocation_error)?;
+                let failure = match depth {
+                    Ok(depth) => {
+                        let (_, updates, meta) = depth.into_parts();
+                        metas.push(meta);
+                        for update in updates {
+                            let bucket = by_identity.entry(update.id().clone()).or_default();
+                            bucket.try_reserve(1).map_err(allocation_error)?;
+                            bucket.push_back(update.snapshot().clone());
+                        }
+                        None
+                    }
+                    Err(error) => Some(error),
                 };
-                let depth = by_identity.get_mut(&id).and_then(VecDeque::pop_front);
-                let full = merge_depth(snapshot, depth.as_ref(), failure.as_ref())?;
-                let index = chunk_index
-                    .checked_mul(FULL_QUOTE_CHUNK)
-                    .and_then(|base| base.checked_add(local_index))
-                    .ok_or_else(helper_overflow)?;
-                items.push(BatchItem::new(index, id, BatchItemState::Present(full)));
-            }
+                for row in rows {
+                    let (local_index, id, state) = row.into_parts();
+                    let BatchItemState::Present(snapshot) = state else {
+                        return Err(Error::new(
+                            ErrorKind::MissingData,
+                            "full quote is missing its required snapshot",
+                        )
+                        .with_context("security", format!("{id}")));
+                    };
+                    let depth = by_identity.get_mut(&id).and_then(VecDeque::pop_front);
+                    let full = merge_depth(snapshot, depth.as_ref(), failure.as_ref())?;
+                    let index = chunk_index
+                        .checked_mul(FULL_QUOTE_CHUNK)
+                        .and_then(|base| base.checked_add(local_index))
+                        .ok_or_else(helper_overflow)?;
+                    items.push(BatchItem::new(index, id, BatchItemState::Present(full)));
+                }
+                Ok((items, metas))
+            },
+        )?;
+        for (chunk_items, chunk_metas) in results {
+            items.extend(chunk_items);
+            metas.extend(chunk_metas);
         }
         let mut meta = aggregate_meta(context, &metas, Some(metadata.version()))?;
         for item in &items {

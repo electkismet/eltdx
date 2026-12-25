@@ -1,7 +1,8 @@
 {
   "schema_version": 1,
   "source_revision": "af471f1adf38757f6aa0188968db8110eb23f6ad",
-  "review": "Additive Rust SDK adapters, dated price-rule options, and the Hong Kong valuation-band defaults confirmed by the official client. Frozen source baseline remains unchanged. Other existing parameters, defaults, aliases, fields and exports remain checked.",
+  "concurrency_source_revision": "36e22415c43c3e11c7b3af0d41cf836e206c2d36",
+  "review": "Additive Rust SDK adapters, dated price-rule options, and the Hong Kong valuation-band defaults confirmed by the official client. Frozen source baseline remains unchanged. Other existing parameters, defaults, aliases, fields and exports remain checked. Reviewed concurrency imports, configuration fields, keyword-only controls, the F10 concurrency property, gateway overload error, and MCP CLI argv are recorded separately from pre-existing baseline differences. HTTP connection reuse and complete native Python batch execution add reviewed private imports and explicit F10 close/context lifecycle methods.",
   "modules": {
     "src/eltdx/_bar_time.py": {
       "imports": [
@@ -172,6 +173,12 @@
           "level": 0,
           "name": "native_module",
           "asname": null
+        },
+        {
+          "source": "base",
+          "level": 1,
+          "name": "_native_batch_methods",
+          "asname": null
         }
       ]
     },
@@ -187,6 +194,24 @@
           "source": "eltdx.transport",
           "level": 0,
           "name": "SocketTransport",
+          "asname": null
+        },
+        {
+          "source": "_scheduling",
+          "level": 1,
+          "name": "batch_executor",
+          "asname": null
+        },
+        {
+          "source": "_scheduling",
+          "level": 1,
+          "name": "register_domain_close",
+          "asname": null
+        },
+        {
+          "source": "_scheduling",
+          "level": 1,
+          "name": "_DEFAULT_EXECUTOR",
           "asname": null
         }
       ],
@@ -289,6 +314,24 @@
           "level": 0,
           "name": "command_code",
           "asname": null
+        },
+        {
+          "source": "_scheduling",
+          "level": 1,
+          "name": "call_results",
+          "asname": null
+        },
+        {
+          "source": "base",
+          "level": 1,
+          "name": "_native_batch_methods",
+          "asname": null
+        },
+        {
+          "source": null,
+          "level": 1,
+          "name": "_scheduling",
+          "asname": null
         }
       ]
     },
@@ -339,6 +382,24 @@
           "level": 1,
           "name": "_batch",
           "asname": null
+        },
+        {
+          "source": "_scheduling",
+          "level": 1,
+          "name": "rolling_results",
+          "asname": null
+        },
+        {
+          "source": "base",
+          "level": 1,
+          "name": "_native_batch_methods",
+          "asname": null
+        },
+        {
+          "source": "_batch",
+          "level": 1,
+          "name": "_finance_from_native",
+          "asname": null
         }
       ]
     },
@@ -366,6 +427,12 @@
           "source": "bars",
           "level": 1,
           "name": "_native_page_limit",
+          "asname": null
+        },
+        {
+          "source": "base",
+          "level": 1,
+          "name": "_native_batch_methods",
           "asname": null
         }
       ]
@@ -405,11 +472,41 @@
           "level": 0,
           "name": "native_module",
           "asname": null
+        },
+        {
+          "source": "base",
+          "level": 1,
+          "name": "_native_batch_methods",
+          "asname": null
+        },
+        {
+          "source": "datetime",
+          "level": 0,
+          "name": "date",
+          "asname": null
+        },
+        {
+          "source": "datetime",
+          "level": 0,
+          "name": "datetime",
+          "asname": null
         }
       ]
     },
     "src/eltdx/api/money_flow.py": {
       "imports": [
+        {
+          "source": null,
+          "level": 0,
+          "name": "builtins",
+          "asname": "_builtins"
+        },
+        {
+          "source": "eltdx.f10.client",
+          "level": 0,
+          "name": "F10Client",
+          "asname": "_F10Client"
+        },
         {
           "source": "eltdx.transport",
           "level": 0,
@@ -426,6 +523,30 @@
           "source": "eltdx.transport.native",
           "level": 0,
           "name": "native_module",
+          "asname": null
+        },
+        {
+          "source": "contextlib",
+          "level": 0,
+          "name": "contextmanager",
+          "asname": null
+        },
+        {
+          "source": "threading",
+          "level": 0,
+          "name": "Condition",
+          "asname": null
+        },
+        {
+          "source": "eltdx.exceptions",
+          "level": 0,
+          "name": "ConnectionClosedError",
+          "asname": null
+        },
+        {
+          "source": "base",
+          "level": 1,
+          "name": "_native_batch_methods",
           "asname": null
         }
       ],
@@ -527,7 +648,37 @@
             "decorators": []
           }
         }
-      }
+      },
+      "replaced_imports": [
+        {
+          "before": {
+            "source": null,
+            "level": 0,
+            "name": "json",
+            "asname": null
+          },
+          "after": {
+            "source": null,
+            "level": 0,
+            "name": "json",
+            "asname": "json"
+          }
+        },
+        {
+          "before": {
+            "source": "eltdx.protocol.unit",
+            "level": 0,
+            "name": "split_code",
+            "asname": null
+          },
+          "after": {
+            "source": "eltdx.protocol.unit",
+            "level": 0,
+            "name": "split_code",
+            "asname": "split_code"
+          }
+        }
+      ]
     },
     "src/eltdx/api/quotes.py": {
       "imports": [
@@ -635,6 +786,12 @@
           "source": "eltdx.transport.native",
           "level": 0,
           "name": "native_module",
+          "asname": null
+        },
+        {
+          "source": "base",
+          "level": 1,
+          "name": "_native_batch_methods",
           "asname": null
         }
       ]
@@ -806,6 +963,18 @@
           "level": 0,
           "name": "modules",
           "asname": "_MODULES"
+        },
+        {
+          "source": "queue",
+          "level": 0,
+          "name": "Empty",
+          "asname": null
+        },
+        {
+          "source": "queue",
+          "level": 0,
+          "name": "SimpleQueue",
+          "asname": null
         }
       ]
     },
@@ -826,6 +995,18 @@
           "level": 0,
           "name": "modules",
           "asname": "_MODULES"
+        },
+        {
+          "source": "eltdx.transport._config",
+          "level": 0,
+          "name": "positive_int",
+          "asname": null
+        },
+        {
+          "source": "_pool",
+          "level": 1,
+          "name": "_HTTPPool",
+          "asname": null
         }
       ],
       "optional_method_parameters": {
@@ -1109,6 +1290,131 @@
                 }
               ],
               "returns": "F10Response",
+              "decorators": []
+            }
+          },
+          {
+            "before": {
+              "name": "__init__",
+              "async": false,
+              "signature": "__init__(self, *, base_url: str=DEFAULT_TQLEX_BASE_URL, limit_board_ladder_base_url: str | None=None, mg_hk_base_url: str | None=None, timeout: float=8.0, prefer_ipv4: bool=True, headers: Mapping[str, str] | None=None) -> None",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "base_url",
+                  "kind": "keyword_only",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "DEFAULT_TQLEX_BASE_URL"
+                },
+                {
+                  "name": "limit_board_ladder_base_url",
+                  "kind": "keyword_only",
+                  "annotation": "str | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "mg_hk_base_url",
+                  "kind": "keyword_only",
+                  "annotation": "str | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "timeout",
+                  "kind": "keyword_only",
+                  "annotation": "float",
+                  "has_default": true,
+                  "default_expr": "8.0"
+                },
+                {
+                  "name": "prefer_ipv4",
+                  "kind": "keyword_only",
+                  "annotation": "bool",
+                  "has_default": true,
+                  "default_expr": "True"
+                },
+                {
+                  "name": "headers",
+                  "kind": "keyword_only",
+                  "annotation": "Mapping[str, str] | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                }
+              ],
+              "returns": "None",
+              "decorators": []
+            },
+            "after": {
+              "name": "__init__",
+              "async": false,
+              "signature": "__init__(self, *, base_url: str=DEFAULT_TQLEX_BASE_URL, limit_board_ladder_base_url: str | None=None, mg_hk_base_url: str | None=None, timeout: float=8.0, max_concurrency: int=4, prefer_ipv4: bool=True, headers: Mapping[str, str] | None=None) -> None",
+              "parameters": [
+                {
+                  "name": "self",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "base_url",
+                  "kind": "keyword_only",
+                  "annotation": "str",
+                  "has_default": true,
+                  "default_expr": "DEFAULT_TQLEX_BASE_URL"
+                },
+                {
+                  "name": "limit_board_ladder_base_url",
+                  "kind": "keyword_only",
+                  "annotation": "str | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "mg_hk_base_url",
+                  "kind": "keyword_only",
+                  "annotation": "str | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "timeout",
+                  "kind": "keyword_only",
+                  "annotation": "float",
+                  "has_default": true,
+                  "default_expr": "8.0"
+                },
+                {
+                  "name": "max_concurrency",
+                  "kind": "keyword_only",
+                  "annotation": "int",
+                  "has_default": true,
+                  "default_expr": "4"
+                },
+                {
+                  "name": "prefer_ipv4",
+                  "kind": "keyword_only",
+                  "annotation": "bool",
+                  "has_default": true,
+                  "default_expr": "True"
+                },
+                {
+                  "name": "headers",
+                  "kind": "keyword_only",
+                  "annotation": "Mapping[str, str] | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                }
+              ],
+              "returns": "None",
               "decorators": []
             }
           }
@@ -1825,6 +2131,97 @@
               "returns": "F10Response",
               "decorators": []
             }
+          }
+        ]
+      },
+      "methods": {
+        "F10Client": [
+          {
+            "name": "max_concurrency",
+            "async": false,
+            "signature": "max_concurrency(self) -> int",
+            "parameters": [
+              {
+                "name": "self",
+                "kind": "positional_or_keyword",
+                "annotation": null,
+                "has_default": false,
+                "default_expr": null
+              }
+            ],
+            "returns": "int",
+            "decorators": [
+              "property"
+            ]
+          },
+          {
+            "name": "close",
+            "async": false,
+            "signature": "close(self) -> None",
+            "parameters": [
+              {
+                "name": "self",
+                "kind": "positional_or_keyword",
+                "annotation": null,
+                "has_default": false,
+                "default_expr": null
+              }
+            ],
+            "returns": "None",
+            "decorators": []
+          },
+          {
+            "name": "__enter__",
+            "async": false,
+            "signature": "__enter__(self) -> F10Client",
+            "parameters": [
+              {
+                "name": "self",
+                "kind": "positional_or_keyword",
+                "annotation": null,
+                "has_default": false,
+                "default_expr": null
+              }
+            ],
+            "returns": "F10Client",
+            "decorators": []
+          },
+          {
+            "name": "__exit__",
+            "async": false,
+            "signature": "__exit__(self, exc_type, exc, traceback) -> None",
+            "parameters": [
+              {
+                "name": "self",
+                "kind": "positional_or_keyword",
+                "annotation": null,
+                "has_default": false,
+                "default_expr": null
+              },
+              {
+                "name": "exc_type",
+                "kind": "positional_or_keyword",
+                "annotation": null,
+                "has_default": false,
+                "default_expr": null
+              },
+              {
+                "name": "exc",
+                "kind": "positional_or_keyword",
+                "annotation": null,
+                "has_default": false,
+                "default_expr": null
+              },
+              {
+                "name": "traceback",
+                "kind": "positional_or_keyword",
+                "annotation": null,
+                "has_default": false,
+                "default_expr": null
+              }
+            ],
+            "returns": "None",
+            "decorators": []
           }
         ]
       }
@@ -3458,6 +3855,627 @@
             "level": 0,
             "name": "_ExChartSamplingCmd",
             "asname": "ChartSamplingCmd"
+          }
+        }
+      ]
+    },
+    "src/eltdx/client.py": {
+      "fields": {
+        "TdxClient": [
+          {
+            "name": "f10_max_concurrency",
+            "annotation": "int",
+            "has_default": true,
+            "default_expr": "4"
+          }
+        ]
+      },
+      "optional_method_parameters": {
+        "TdxClient": [
+          {
+            "before": {
+              "name": "from_hosts",
+              "async": false,
+              "signature": "from_hosts(cls, hosts: list[str] | tuple[str, ...] | None=None, *, timeout: float=8.0, pool_size: int | None=None, server_count: int=DEFAULT_SERVER_COUNT, connections_per_server: int | None=None, runtime_workers: int | None=None, max_connections_per_host: int | None=None, connect_concurrency: int | None=None, connect_concurrency_per_host: int | None=None, global_raw_bytes: int | None=None, global_decoded_bytes: int | None=None, probe_hosts: bool=DEFAULT_PROBE_HOSTS, probe_timeout: float=DEFAULT_PROBE_TIMEOUT, probe_workers: int=DEFAULT_PROBE_WORKERS, heartbeat_interval: float | None=30.0, max_pending_requests: int=256, push_queue_size: int=1024, push_queue_bytes: int=DEFAULT_PUSH_QUEUE_BYTES) -> TdxClient",
+              "parameters": [
+                {
+                  "name": "cls",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "hosts",
+                  "kind": "positional_or_keyword",
+                  "annotation": "list[str] | tuple[str, ...] | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "timeout",
+                  "kind": "keyword_only",
+                  "annotation": "float",
+                  "has_default": true,
+                  "default_expr": "8.0"
+                },
+                {
+                  "name": "pool_size",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "server_count",
+                  "kind": "keyword_only",
+                  "annotation": "int",
+                  "has_default": true,
+                  "default_expr": "DEFAULT_SERVER_COUNT"
+                },
+                {
+                  "name": "connections_per_server",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "runtime_workers",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "max_connections_per_host",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "connect_concurrency",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "connect_concurrency_per_host",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "global_raw_bytes",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "global_decoded_bytes",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "probe_hosts",
+                  "kind": "keyword_only",
+                  "annotation": "bool",
+                  "has_default": true,
+                  "default_expr": "DEFAULT_PROBE_HOSTS"
+                },
+                {
+                  "name": "probe_timeout",
+                  "kind": "keyword_only",
+                  "annotation": "float",
+                  "has_default": true,
+                  "default_expr": "DEFAULT_PROBE_TIMEOUT"
+                },
+                {
+                  "name": "probe_workers",
+                  "kind": "keyword_only",
+                  "annotation": "int",
+                  "has_default": true,
+                  "default_expr": "DEFAULT_PROBE_WORKERS"
+                },
+                {
+                  "name": "heartbeat_interval",
+                  "kind": "keyword_only",
+                  "annotation": "float | None",
+                  "has_default": true,
+                  "default_expr": "30.0"
+                },
+                {
+                  "name": "max_pending_requests",
+                  "kind": "keyword_only",
+                  "annotation": "int",
+                  "has_default": true,
+                  "default_expr": "256"
+                },
+                {
+                  "name": "push_queue_size",
+                  "kind": "keyword_only",
+                  "annotation": "int",
+                  "has_default": true,
+                  "default_expr": "1024"
+                },
+                {
+                  "name": "push_queue_bytes",
+                  "kind": "keyword_only",
+                  "annotation": "int",
+                  "has_default": true,
+                  "default_expr": "DEFAULT_PUSH_QUEUE_BYTES"
+                }
+              ],
+              "returns": "TdxClient",
+              "decorators": [
+                "classmethod"
+              ]
+            },
+            "after": {
+              "name": "from_hosts",
+              "async": false,
+              "signature": "from_hosts(cls, hosts: list[str] | tuple[str, ...] | None=None, *, timeout: float=8.0, pool_size: int | None=None, server_count: int=DEFAULT_SERVER_COUNT, connections_per_server: int | None=None, runtime_workers: int | None=None, max_connections_per_host: int | None=None, connect_concurrency: int | None=None, connect_concurrency_per_host: int | None=None, global_raw_bytes: int | None=None, global_decoded_bytes: int | None=None, probe_hosts: bool=DEFAULT_PROBE_HOSTS, probe_timeout: float=DEFAULT_PROBE_TIMEOUT, probe_workers: int=DEFAULT_PROBE_WORKERS, heartbeat_interval: float | None=30.0, max_pending_requests: int=256, push_queue_size: int=1024, push_queue_bytes: int=DEFAULT_PUSH_QUEUE_BYTES, f10_max_concurrency: int=4) -> TdxClient",
+              "parameters": [
+                {
+                  "name": "cls",
+                  "kind": "positional_or_keyword",
+                  "annotation": null,
+                  "has_default": false,
+                  "default_expr": null
+                },
+                {
+                  "name": "hosts",
+                  "kind": "positional_or_keyword",
+                  "annotation": "list[str] | tuple[str, ...] | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "timeout",
+                  "kind": "keyword_only",
+                  "annotation": "float",
+                  "has_default": true,
+                  "default_expr": "8.0"
+                },
+                {
+                  "name": "pool_size",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "server_count",
+                  "kind": "keyword_only",
+                  "annotation": "int",
+                  "has_default": true,
+                  "default_expr": "DEFAULT_SERVER_COUNT"
+                },
+                {
+                  "name": "connections_per_server",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "runtime_workers",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "max_connections_per_host",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "connect_concurrency",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "connect_concurrency_per_host",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "global_raw_bytes",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "global_decoded_bytes",
+                  "kind": "keyword_only",
+                  "annotation": "int | None",
+                  "has_default": true,
+                  "default_expr": "None"
+                },
+                {
+                  "name": "probe_hosts",
+                  "kind": "keyword_only",
+                  "annotation": "bool",
+                  "has_default": true,
+                  "default_expr": "DEFAULT_PROBE_HOSTS"
+                },
+                {
+                  "name": "probe_timeout",
+                  "kind": "keyword_only",
+                  "annotation": "float",
+                  "has_default": true,
+                  "default_expr": "DEFAULT_PROBE_TIMEOUT"
+                },
+                {
+                  "name": "probe_workers",
+                  "kind": "keyword_only",
+                  "annotation": "int",
+                  "has_default": true,
+                  "default_expr": "DEFAULT_PROBE_WORKERS"
+                },
+                {
+                  "name": "heartbeat_interval",
+                  "kind": "keyword_only",
+                  "annotation": "float | None",
+                  "has_default": true,
+                  "default_expr": "30.0"
+                },
+                {
+                  "name": "max_pending_requests",
+                  "kind": "keyword_only",
+                  "annotation": "int",
+                  "has_default": true,
+                  "default_expr": "256"
+                },
+                {
+                  "name": "push_queue_size",
+                  "kind": "keyword_only",
+                  "annotation": "int",
+                  "has_default": true,
+                  "default_expr": "1024"
+                },
+                {
+                  "name": "push_queue_bytes",
+                  "kind": "keyword_only",
+                  "annotation": "int",
+                  "has_default": true,
+                  "default_expr": "DEFAULT_PUSH_QUEUE_BYTES"
+                },
+                {
+                  "name": "f10_max_concurrency",
+                  "kind": "keyword_only",
+                  "annotation": "int",
+                  "has_default": true,
+                  "default_expr": "4"
+                }
+              ],
+              "returns": "TdxClient",
+              "decorators": [
+                "classmethod"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "src/eltdx/http_server.py": {
+      "imports": [
+        {
+          "source": null,
+          "level": 0,
+          "name": "threading",
+          "asname": null
+        },
+        {
+          "source": "contextvars",
+          "level": 0,
+          "name": "ContextVar",
+          "asname": null
+        },
+        {
+          "source": "concurrent.futures",
+          "level": 0,
+          "name": "ThreadPoolExecutor",
+          "asname": null
+        },
+        {
+          "source": "functools",
+          "level": 0,
+          "name": "partial",
+          "asname": null
+        }
+      ],
+      "optional_parameters": [
+        {
+          "before": {
+            "name": "create_app",
+            "async": false,
+            "signature": "create_app(*, client: TdxClient | None=None, host: str | None=None, hosts: Sequence[str] | None=None, timeout: float=8.0, pool_size: int | None=None, server_count: int=DEFAULT_SERVER_COUNT, connections_per_server: int | None=None, heartbeat_interval: float | None=30.0) -> Any",
+            "parameters": [
+              {
+                "name": "client",
+                "kind": "keyword_only",
+                "annotation": "TdxClient | None",
+                "has_default": true,
+                "default_expr": "None"
+              },
+              {
+                "name": "host",
+                "kind": "keyword_only",
+                "annotation": "str | None",
+                "has_default": true,
+                "default_expr": "None"
+              },
+              {
+                "name": "hosts",
+                "kind": "keyword_only",
+                "annotation": "Sequence[str] | None",
+                "has_default": true,
+                "default_expr": "None"
+              },
+              {
+                "name": "timeout",
+                "kind": "keyword_only",
+                "annotation": "float",
+                "has_default": true,
+                "default_expr": "8.0"
+              },
+              {
+                "name": "pool_size",
+                "kind": "keyword_only",
+                "annotation": "int | None",
+                "has_default": true,
+                "default_expr": "None"
+              },
+              {
+                "name": "server_count",
+                "kind": "keyword_only",
+                "annotation": "int",
+                "has_default": true,
+                "default_expr": "DEFAULT_SERVER_COUNT"
+              },
+              {
+                "name": "connections_per_server",
+                "kind": "keyword_only",
+                "annotation": "int | None",
+                "has_default": true,
+                "default_expr": "None"
+              },
+              {
+                "name": "heartbeat_interval",
+                "kind": "keyword_only",
+                "annotation": "float | None",
+                "has_default": true,
+                "default_expr": "30.0"
+              }
+            ],
+            "returns": "Any",
+            "decorators": []
+          },
+          "after": {
+            "name": "create_app",
+            "async": false,
+            "signature": "create_app(*, client: TdxClient | None=None, host: str | None=None, hosts: Sequence[str] | None=None, timeout: float=8.0, pool_size: int | None=None, server_count: int=DEFAULT_SERVER_COUNT, connections_per_server: int | None=None, heartbeat_interval: float | None=30.0, max_concurrent_requests: int=_DEFAULT_MAX_CONCURRENT_REQUESTS) -> Any",
+            "parameters": [
+              {
+                "name": "client",
+                "kind": "keyword_only",
+                "annotation": "TdxClient | None",
+                "has_default": true,
+                "default_expr": "None"
+              },
+              {
+                "name": "host",
+                "kind": "keyword_only",
+                "annotation": "str | None",
+                "has_default": true,
+                "default_expr": "None"
+              },
+              {
+                "name": "hosts",
+                "kind": "keyword_only",
+                "annotation": "Sequence[str] | None",
+                "has_default": true,
+                "default_expr": "None"
+              },
+              {
+                "name": "timeout",
+                "kind": "keyword_only",
+                "annotation": "float",
+                "has_default": true,
+                "default_expr": "8.0"
+              },
+              {
+                "name": "pool_size",
+                "kind": "keyword_only",
+                "annotation": "int | None",
+                "has_default": true,
+                "default_expr": "None"
+              },
+              {
+                "name": "server_count",
+                "kind": "keyword_only",
+                "annotation": "int",
+                "has_default": true,
+                "default_expr": "DEFAULT_SERVER_COUNT"
+              },
+              {
+                "name": "connections_per_server",
+                "kind": "keyword_only",
+                "annotation": "int | None",
+                "has_default": true,
+                "default_expr": "None"
+              },
+              {
+                "name": "heartbeat_interval",
+                "kind": "keyword_only",
+                "annotation": "float | None",
+                "has_default": true,
+                "default_expr": "30.0"
+              },
+              {
+                "name": "max_concurrent_requests",
+                "kind": "keyword_only",
+                "annotation": "int",
+                "has_default": true,
+                "default_expr": "_DEFAULT_MAX_CONCURRENT_REQUESTS"
+              }
+            ],
+            "returns": "Any",
+            "decorators": []
+          }
+        }
+      ],
+      "classes": [
+        {
+          "name": "GatewayBusyError",
+          "bases": [
+            "RuntimeError"
+          ],
+          "keywords": [],
+          "decorators": [],
+          "fields": [],
+          "methods": [],
+          "properties": [],
+          "members": []
+        }
+      ]
+    },
+    "src/eltdx/mcp.py": {
+      "imports": [
+        {
+          "source": null,
+          "level": 0,
+          "name": "argparse",
+          "asname": null
+        },
+        {
+          "source": null,
+          "level": 0,
+          "name": "asyncio",
+          "asname": null
+        },
+        {
+          "source": null,
+          "level": 0,
+          "name": "time",
+          "asname": null
+        },
+        {
+          "source": "concurrent.futures",
+          "level": 0,
+          "name": "Future",
+          "asname": null
+        },
+        {
+          "source": "concurrent.futures",
+          "level": 0,
+          "name": "ThreadPoolExecutor",
+          "asname": null
+        },
+        {
+          "source": "functools",
+          "level": 0,
+          "name": "wraps",
+          "asname": null
+        },
+        {
+          "source": "http_server",
+          "level": 1,
+          "name": "_BlockingCalls",
+          "asname": null
+        },
+        {
+          "source": "http_server",
+          "level": 1,
+          "name": "_DEFAULT_MAX_CONCURRENT_REQUESTS",
+          "asname": null
+        },
+        {
+          "source": "http_server",
+          "level": 1,
+          "name": "_REQUEST_CANCELLATION",
+          "asname": null
+        },
+        {
+          "source": "http_server",
+          "level": 1,
+          "name": "_wait_for_worker",
+          "asname": null
+        }
+      ],
+      "optional_parameters": [
+        {
+          "before": {
+            "name": "create_mcp_server",
+            "async": false,
+            "signature": "create_mcp_server()",
+            "parameters": [],
+            "returns": null,
+            "decorators": []
+          },
+          "after": {
+            "name": "create_mcp_server",
+            "async": false,
+            "signature": "create_mcp_server(*, max_concurrent_requests: int=_DEFAULT_MAX_CONCURRENT_REQUESTS, pool_size: int=_MCP_POOL_SIZE)",
+            "parameters": [
+              {
+                "name": "max_concurrent_requests",
+                "kind": "keyword_only",
+                "annotation": "int",
+                "has_default": true,
+                "default_expr": "_DEFAULT_MAX_CONCURRENT_REQUESTS"
+              },
+              {
+                "name": "pool_size",
+                "kind": "keyword_only",
+                "annotation": "int",
+                "has_default": true,
+                "default_expr": "_MCP_POOL_SIZE"
+              }
+            ],
+            "returns": null,
+            "decorators": []
+          }
+        },
+        {
+          "before": {
+            "name": "main",
+            "async": false,
+            "signature": "main() -> int",
+            "parameters": [],
+            "returns": "int",
+            "decorators": []
+          },
+          "after": {
+            "name": "main",
+            "async": false,
+            "signature": "main(argv: Sequence[str] | None=None) -> int",
+            "parameters": [
+              {
+                "name": "argv",
+                "kind": "positional_or_keyword",
+                "annotation": "Sequence[str] | None",
+                "has_default": true,
+                "default_expr": "None"
+              }
+            ],
+            "returns": "int",
+            "decorators": []
           }
         }
       ]

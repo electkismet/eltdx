@@ -80,8 +80,12 @@ pub(super) struct Hq {
     #[command(flatten)]
     pub output: Output,
     /// 指定服务器地址
-    #[arg(long)]
+    #[arg(long, conflicts_with = "hosts")]
     pub host: Option<String>,
+    #[arg(long, conflicts_with = "host")]
+    pub hosts: Option<String>,
+    #[command(flatten)]
+    pub connections: crate::connection_args::ConnectionArgs,
     /// 连接/读取超时秒数
     #[arg(long, default_value_t = 15.0, allow_negative_numbers = true)]
     pub timeout: f64,

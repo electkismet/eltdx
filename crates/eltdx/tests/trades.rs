@@ -15,7 +15,7 @@ use eltdx::{
 use eltdx_protocol::frame::RequestFrame;
 use hq_server::Server;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 fn id() -> SecurityId {
@@ -319,6 +319,72 @@ fn ordinary_ticks_keep_hundredths_and_ignore_quote_precision_metadata(
 }
 
 #[test]
+fn historical_collect_restarts_the_security_from_its_first_page_after_disconnect(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let failed_once = Arc::new(AtomicUsize::new(0));
+    let observed_offsets = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let make_handler = |server_index: usize| {
+        let failed_once = Arc::clone(&failed_once);
+        let observed_offsets = Arc::clone(&observed_offsets);
+        move |request: &RequestFrame, connection: &hq_server::Connection| {
+            assert_eq!(request.msg_type, 0x0fc6);
+            let position = offset(request);
+            observed_offsets
+                .lock()
+                .unwrap()
+                .push((server_index, position));
+            if position == 1
+                && failed_once
+                    .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+            {
+                connection.disconnect().unwrap();
+                return Vec::new();
+            }
+            match position {
+                0 => payload(request, &[(565, 1234, 0, 0)]),
+                1 => payload(request, &[(570, 1250, 0, 0)]),
+                2 => payload(request, &[]),
+                other => panic!("unexpected trade offset {other}"),
+            }
+        }
+    };
+    let primary = Server::start_controlled(make_handler(0))?;
+    let secondary = Server::start_controlled(make_handler(1))?;
+    let client = TdxClient::builder()
+        .endpoints(vec![primary.address, secondary.address])
+        .pool_size(2)
+        .max_connections(2)
+        .heartbeat_interval(None)
+        .build()?;
+    let query = historical().with_pages(PageOptions::new(1, 3, 4)?)?;
+    let result = client
+        .trades()
+        .collect(&id(), &query, &OperationOptions::default());
+    assert!(
+        result.is_ok(),
+        "collection should restart after a transport disconnect: {result:?}"
+    );
+    let result = result?;
+    assert_eq!(result.ticks().items().len(), 2);
+    assert_eq!(result.pages_read(), 3);
+    let offsets = observed_offsets.lock().unwrap();
+    assert_eq!(
+        offsets
+            .iter()
+            .map(|(_, offset)| *offset)
+            .collect::<Vec<_>>(),
+        vec![0, 1, 0, 1, 2]
+    );
+    assert_eq!(offsets[0].0, offsets[1].0);
+    drop(offsets);
+    client.close()?;
+    primary.finish()?;
+    secondary.finish()?;
+    Ok(())
+}
+
+#[test]
 fn opening_match_scans_source_order_skips_status_eight_and_keeps_its_origin(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let server = Server::start(|request| match offset(request) {
@@ -343,6 +409,34 @@ fn opening_match_scans_source_order_skips_status_eight_and_keeps_its_origin(
         tick.source().trading_date(),
         Some(TradingDate::new(2026, 8, 13)?)
     );
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
+fn opening_rejects_invalid_unrelated_times_with_each_raw_policy(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let server = Server::start(|request| payload(request, &[(1440, 1000, 0, 0), (565, 1, 0, 0)]))?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .heartbeat_interval(None)
+        .build()?;
+    for raw in [
+        RawPolicy::Omit,
+        RawPolicy::RetainPayload,
+        RawPolicy::RetainWire,
+    ] {
+        let error = client
+            .trades()
+            .opening_match(
+                &id(),
+                &TradeQuery::new(),
+                &OperationOptions::default().with_raw(raw),
+            )
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Protocol);
+    }
     client.close()?;
     server.finish()?;
     Ok(())
@@ -432,6 +526,7 @@ fn many_preserves_duplicates_and_empty_series_is_present() -> Result<(), Box<dyn
     let server = Server::start(|request| payload(request, &[]))?;
     let client = TdxClient::builder()
         .endpoints(vec![server.address])
+        .pool_size(2)
         .heartbeat_interval(None)
         .build()?;
     let ids = [id(), id()];
@@ -465,6 +560,180 @@ fn many_preserves_duplicates_and_empty_series_is_present() -> Result<(), Box<dyn
         .items()
         .iter()
         .all(|item| matches!(item.state(), BatchItemState::Present(None))));
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
+fn many_methods_overlap_and_keep_each_collection_on_its_own_source(
+) -> Result<(), Box<dyn std::error::Error>> {
+    for method in 0..5 {
+        let arrivals = Arc::new((Mutex::new(0_usize), Condvar::new()));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let observed_arrivals = Arc::clone(&arrivals);
+        let observed_requests = Arc::clone(&requests);
+        let server = Server::start_controlled(move |request, connection| {
+            assert_eq!(request.msg_type, 0x0fc6);
+            let position = offset(request);
+            let code = request.data[6..12].to_vec();
+            observed_requests
+                .lock()
+                .unwrap()
+                .push((connection.identity(), code, position));
+            if position == 0 {
+                let (entered, ready) = &*observed_arrivals;
+                let mut entered = entered.lock().unwrap();
+                *entered += 1;
+                ready.notify_all();
+                let (entered, _) = ready
+                    .wait_timeout_while(entered, Duration::from_secs(1), |entered| *entered < 2)
+                    .unwrap();
+                assert!(*entered >= 2, "stock reads must overlap");
+            }
+            match position {
+                0 => payload(request, &[(600, 1000, 0, 0)]),
+                1 => payload(request, &[(565, 1001, 1, 0)]),
+                2 => payload(request, &[]),
+                other => panic!("unexpected offset {other}"),
+            }
+        })?;
+        let client = TdxClient::builder()
+            .endpoints(vec![server.address])
+            .pool_size(2)
+            .max_connections(2)
+            .heartbeat_interval(None)
+            .build()?;
+        let ids = [id(), "sh600001".parse()?, id()];
+        let query = historical()
+            .with_count(1)?
+            .with_pages(PageOptions::new(1, 3, 3)?)?;
+        let options = OperationOptions::default().with_raw(RawPolicy::RetainWire);
+        let service = client.trades();
+        let meta = match method {
+            0 => service.page_many(&ids, &query, &options)?.meta().clone(),
+            1 => service.collect_many(&ids, &query, &options)?.meta().clone(),
+            2 => service.columns_many(&ids, &query, &options)?.meta().clone(),
+            3 => service
+                .collect_columns_many(&ids, &query, &options)?
+                .meta()
+                .clone(),
+            4 => {
+                let batch = service.opening_match_many(&ids, &query, &options)?;
+                for (index, item) in batch.items().iter().enumerate() {
+                    assert_eq!(item.input_index(), index);
+                    assert_eq!(item.security(), &ids[index]);
+                    assert!(matches!(item.state(), BatchItemState::Present(Some(tick))
+                        if tick.absolute_index() == 1 && tick.kind() == TradeEventKind::OpeningMatch));
+                }
+                batch.meta().clone()
+            }
+            _ => unreachable!(),
+        };
+        let pages_per_stock = match method {
+            0 | 2 => 1,
+            4 => 2,
+            _ => 3,
+        };
+        let rows_per_stock = if pages_per_stock == 1 { 1 } else { 2 };
+        let raw = meta.raw().unwrap();
+        assert_eq!(raw.payloads().len(), ids.len() * pages_per_stock);
+        assert_eq!(raw.wire_frames().unwrap().len(), raw.payloads().len());
+        assert_eq!(raw.row_ranges().len(), ids.len() * rows_per_stock);
+        assert_eq!(
+            meta.source().trading_date(),
+            Some(TradingDate::new(2026, 8, 13)?)
+        );
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), ids.len() * pages_per_stock);
+        assert_ne!(requests[0].0, requests[1].0);
+        for connection in [requests[0].0, requests[1].0] {
+            let stock_requests = requests
+                .iter()
+                .filter(|request| request.0 == connection)
+                .collect::<Vec<_>>();
+            for stock in stock_requests.chunks(pages_per_stock) {
+                assert_eq!(stock.len(), pages_per_stock);
+                for (position, request) in stock.iter().enumerate() {
+                    assert_eq!(request.1, stock[0].1);
+                    assert_eq!(usize::from(request.2), position);
+                }
+            }
+        }
+        drop(requests);
+        client.close()?;
+        server.finish()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_source_dates_remain_distinct_in_trade_batch_metadata(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let handshakes = Arc::new(AtomicUsize::new(0));
+    let observed_handshakes = Arc::clone(&handshakes);
+    let arrivals = Arc::new((Mutex::new(0_usize), Condvar::new()));
+    let observed_arrivals = Arc::clone(&arrivals);
+    let server = Server::start_all(move |request| match request.msg_type {
+        0x000d => {
+            let date = if observed_handshakes.fetch_add(1, Ordering::SeqCst) % 2 == 0 {
+                20261126_u32
+            } else {
+                20261127_u32
+            };
+            let mut body = vec![0; 189];
+            body[42..46].copy_from_slice(&date.to_le_bytes());
+            body[50..54].copy_from_slice(&date.to_le_bytes());
+            body
+        }
+        0x0fc5 => {
+            let (entered, ready) = &*observed_arrivals;
+            let mut entered = entered.lock().unwrap();
+            *entered += 1;
+            ready.notify_all();
+            let (entered, _) = ready
+                .wait_timeout_while(entered, Duration::from_secs(1), |entered| *entered < 2)
+                .unwrap();
+            assert!(*entered >= 2);
+            payload(request, &[])
+        }
+        other => panic!("unexpected command {other:#x}"),
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .pool_size(2)
+        .heartbeat_interval(None)
+        .build()?;
+    let batch = client.trades().page_many(
+        &[id(), "sh600001".parse()?],
+        &TradeQuery::new(),
+        &OperationOptions::default(),
+    )?;
+    let mut dates = batch
+        .items()
+        .iter()
+        .map(|item| match item.state() {
+            BatchItemState::Present(page) => page.trading_date().unwrap(),
+            _ => panic!("each occurrence must be present"),
+        })
+        .collect::<Vec<_>>();
+    dates.sort();
+    assert_eq!(
+        dates,
+        [
+            TradingDate::new(2026, 11, 26)?,
+            TradingDate::new(2026, 11, 27)?
+        ]
+    );
+    assert_eq!(batch.meta().source().trading_date(), None);
+    let mut source_dates = batch
+        .meta()
+        .sources()
+        .iter()
+        .map(|source| source.trading_date().unwrap())
+        .collect::<Vec<_>>();
+    source_dates.sort();
+    assert_eq!(source_dates, dates);
     client.close()?;
     server.finish()?;
     Ok(())
@@ -618,5 +887,66 @@ fn second_page_cancellation_does_not_return_partial_rows() -> Result<(), Box<dyn
     assert_eq!(error.kind(), ErrorKind::Cancelled);
     client.close()?;
     server.finish()?;
+    Ok(())
+}
+
+#[test]
+fn many_cancellation_retires_stock_pins_before_another_operation(
+) -> Result<(), Box<dyn std::error::Error>> {
+    for method in 0..3 {
+        let token = CancellationToken::default();
+        let worker_token = token.clone();
+        let arrivals = Arc::new((Mutex::new(0_usize), Condvar::new()));
+        let observed_arrivals = Arc::clone(&arrivals);
+        let server = Server::start(move |request| {
+            let position = offset(request);
+            if position == 0 {
+                let (entered, ready) = &*observed_arrivals;
+                let mut entered = entered.lock().unwrap();
+                *entered += 1;
+                ready.notify_all();
+                let (entered, _) = ready
+                    .wait_timeout_while(entered, Duration::from_secs(1), |entered| *entered < 2)
+                    .unwrap();
+                assert!(*entered >= 2);
+            } else {
+                worker_token.cancel();
+            }
+            payload(request, &[(600 + position, 100, 0, 0)])
+        })?;
+        let client = TdxClient::builder()
+            .endpoints(vec![server.address])
+            .pool_size(2)
+            .max_connections(2)
+            .heartbeat_interval(None)
+            .build()?;
+        let ids = [id(), "sh600001".parse()?, id()];
+        let query = TradeQuery::new().with_pages(PageOptions::new(1, 4, 4)?)?;
+        let options = OperationOptions::default().with_cancellation(token);
+        let error = match method {
+            0 => client
+                .trades()
+                .collect_many(&ids, &query, &options)
+                .unwrap_err(),
+            1 => client
+                .trades()
+                .collect_columns_many(&ids, &query, &options)
+                .unwrap_err(),
+            2 => client
+                .trades()
+                .opening_match_many(&ids, &query, &options)
+                .unwrap_err(),
+            _ => unreachable!(),
+        };
+        assert_eq!(error.kind(), ErrorKind::Cancelled);
+        let page = client.trades().page(
+            &id(),
+            &TradeQuery::new(),
+            &OperationOptions::default().with_timeout(Duration::from_secs(1)),
+        )?;
+        assert_eq!(page.ticks().items().len(), 1);
+        client.close()?;
+        server.finish()?;
+    }
     Ok(())
 }

@@ -72,6 +72,7 @@ class TdxClient:
     connect_concurrency_per_host: int | None = None
     global_raw_bytes: int | None = None
     global_decoded_bytes: int | None = None
+    f10_max_concurrency: int = 4
     session: SessionApi = field(init=False)
     codes: CodeApi = field(init=False)
     quotes: QuoteApi = field(init=False)
@@ -121,6 +122,7 @@ class TdxClient:
         max_pending_requests: int = 256,
         push_queue_size: int = 1024,
         push_queue_bytes: int = DEFAULT_PUSH_QUEUE_BYTES,
+        f10_max_concurrency: int = 4,
     ) -> TdxClient:
         """创建连接真实 7709 行情主站的客户端。"""
 
@@ -156,6 +158,7 @@ class TdxClient:
             connect_concurrency_per_host=connect_concurrency_per_host,
             global_raw_bytes=global_raw_bytes,
             global_decoded_bytes=global_decoded_bytes,
+            f10_max_concurrency=f10_max_concurrency,
             probe_hosts=probe_hosts,
             probe_timeout=probe_timeout,
             probe_workers=probe_workers,
@@ -192,6 +195,9 @@ class TdxClient:
         )
         self.global_decoded_bytes = optional_positive_int(
             "global_decoded_bytes", self.global_decoded_bytes
+        )
+        self.f10_max_concurrency = positive_int(
+            "f10_max_concurrency", self.f10_max_concurrency
         )
         if self.transport is None:
             resolved_hosts = _resolve_hosts(self.host, self.hosts)
@@ -268,7 +274,7 @@ class TdxClient:
         self.company_info = CompanyInfoApi(self.transport, native_services=native_services)
         self.limits = LimitApi(self.transport, native_services=native_services)
         self.workdays = WorkdayService(self)
-        self.f10 = F10Client(timeout=self.timeout)
+        self.f10 = F10Client(timeout=self.timeout, max_concurrency=self.f10_max_concurrency)
         self.helpers = HelperApi(self)
 
     def _prepare_host_rankings(self) -> None:
@@ -298,9 +304,21 @@ class TdxClient:
         """关闭底层连接。"""
 
         assert self.transport is not None
-        self.transport.close()
-        self.money_flow.close()
-        self.auctions._close()
+        failure = None
+        for service, method in (
+            (self.transport, "close"), (self.money_flow, "close"),
+            (self.auctions, "_close"), (self.f10, "close"),
+        ):
+            closer = getattr(service, method, None)
+            if closer is None:
+                continue
+            try:
+                closer()
+            except BaseException as error:
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
 
     def _build_dedicated_market_transport(
         self, host: str | None = None
@@ -423,6 +441,13 @@ class TdxClient:
         # The native parser reads the shared 0x044d precision registry.  The
         # metadata load above is intentionally performed before the request.
         return result
+
+_NATIVE_PRICE_METHODS = {
+    name: getattr(TdxClient, name)
+    for name in ("_normalize_prices", "_ensure_decimals", "_cache_security_rows")
+}
+_NATIVE_F10_PROVIDER = TdxClient._provide_f10_client
+
 
 def _resolve_hosts(host: str | None, hosts: Sequence[str] | None) -> list[str]:
     if hosts is None:

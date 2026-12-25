@@ -14,11 +14,15 @@ import asyncio
 import contextlib
 import inspect
 import logging
+import threading
 import uuid
 from collections import deque
 from collections.abc import Mapping, Sequence
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Callable
 
 from .client import TdxClient
@@ -50,6 +54,10 @@ _UNSUBSCRIBE_METHOD = "quotes.unsubscribe"
 _MAX_QUOTE_SUBSCRIPTION_CODES = 100
 _MAX_WS_QUEUE = 256
 _MAX_WS_RESPONSES = 32
+_DEFAULT_MAX_CONCURRENT_REQUESTS = 4
+_REQUEST_CANCELLATION: ContextVar[threading.Event | None] = ContextVar(
+    "eltdx_request_cancellation", default=None
+)
 
 
 class GatewayRequestError(ValueError):
@@ -58,6 +66,76 @@ class GatewayRequestError(ValueError):
 
 class GatewayMethodError(GatewayRequestError):
     """Raised when an RPC method is not part of the public client surface."""
+
+
+class GatewayBusyError(RuntimeError):
+    """Raised when the gateway cannot admit another blocking request."""
+
+
+async def _wait_for_worker(worker):
+    cancelled = False
+    while not worker.done():
+        try:
+            await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            cancelled = True
+    result = worker.result()
+    if cancelled:
+        raise asyncio.CancelledError
+    return result
+
+
+class _BlockingCalls:
+    def __init__(self, maximum: int = _DEFAULT_MAX_CONCURRENT_REQUESTS) -> None:
+        if isinstance(maximum, bool) or not isinstance(maximum, int) or maximum <= 0:
+            raise ValueError("max_concurrent_requests must be a positive integer")
+        self._maximum = maximum
+        self._tasks: dict[asyncio.Task, threading.Event] = {}
+        self._closed = False
+
+    async def run(self, function, *args, **kwargs):
+        if self._closed:
+            raise GatewayBusyError("eltdx request admission is closing")
+        if len(self._tasks) >= self._maximum:
+            raise GatewayBusyError("maximum concurrent requests reached")
+        cancellation = threading.Event()
+        detached = False
+
+        def work():
+            token = _REQUEST_CANCELLATION.set(cancellation)
+            try:
+                if cancellation.is_set():
+                    raise RuntimeError("request cancelled before worker execution")
+                return function(*args, **kwargs)
+            finally:
+                _REQUEST_CANCELLATION.reset(token)
+
+        def finished(task):
+            self._tasks.pop(task, None)
+            if not task.cancelled():
+                error = task.exception()
+                if detached and error is not None:
+                    LOGGER.error(
+                        "cancelled eltdx request worker failed",
+                        exc_info=(type(error), error, error.__traceback__),
+                    )
+
+        task = asyncio.create_task(asyncio.to_thread(work))
+        self._tasks[task] = cancellation
+        task.add_done_callback(finished)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            detached = True
+            cancellation.set()
+            raise
+
+    async def close(self) -> None:
+        self._closed = True
+        tasks = tuple(self._tasks)
+        for cancellation in self._tasks.values():
+            cancellation.set()
+        await _wait_for_worker(asyncio.gather(*tasks, return_exceptions=True))
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,8 +203,14 @@ class _QuoteSubscriber:
 class _QuoteHub:
     """Share one SDK subscription and fan out updates on the event loop."""
 
-    def __init__(self, client: TdxClient) -> None:
+    def __init__(
+        self, client: TdxClient, executor: ThreadPoolExecutor | None = None
+    ) -> None:
         self._client = client
+        self._executor = executor or ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="eltdx-control"
+        )
+        self._owns_executor = executor is None
         self._subscribers: dict[str, _QuoteSubscriber] = {}
         self._lock = asyncio.Lock()
         self._pump_task: asyncio.Task[None] | None = None
@@ -136,15 +220,10 @@ class _QuoteHub:
         self._updates: list[Any] = []
 
     async def _worker(self, function, *args, **kwargs):
-        # Cancellation must wait for the worker before releasing the lock and
-        # closing or replacing its pinned subscription connections.
-        task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
-        try:
-            return await asyncio.shield(task)
-        except asyncio.CancelledError:
-            with contextlib.suppress(Exception):
-                await task
-            raise
+        task = asyncio.get_running_loop().run_in_executor(
+            self._executor, partial(function, *args, **kwargs)
+        )
+        return await _wait_for_worker(task)
 
     def _activate(self, codes):
         subscription = self._client.quotes.subscribe(codes, self._updates.append)
@@ -230,13 +309,17 @@ class _QuoteHub:
             await self.unsubscribe(subscription_id)
 
     async def close(self) -> None:
-        async with self._lock:
-            self._subscribers.clear()
-            await self._worker(self._replace_subscription, ())
-            task = self._pump_task
-            self._pump_task = None
-        if task is not None:
-            await task
+        try:
+            async with self._lock:
+                self._subscribers.clear()
+                await self._worker(self._replace_subscription, ())
+                task = self._pump_task
+                self._pump_task = None
+            if task is not None:
+                await task
+        finally:
+            if self._owns_executor:
+                self._executor.shutdown(wait=True)
 
     async def _pump(self) -> None:
         while True:
@@ -363,6 +446,7 @@ def create_app(
     server_count: int = DEFAULT_SERVER_COUNT,
     connections_per_server: int | None = None,
     heartbeat_interval: float | None = 30.0,
+    max_concurrent_requests: int = _DEFAULT_MAX_CONCURRENT_REQUESTS,
 ) -> Any:
     """Create the optional FastAPI application.
 
@@ -385,30 +469,48 @@ def create_app(
     owns_client = client is None
     gateway: _Gateway | None = None
     hub: _QuoteHub | None = None
+    calls = _BlockingCalls(max_concurrent_requests)
+    control = ThreadPoolExecutor(max_workers=1, thread_name_prefix="eltdx-control")
 
     @asynccontextmanager
     async def lifespan(_app: Any):
         nonlocal runtime_client, gateway, hub
-        if runtime_client is None:
-            runtime_client = TdxClient(
-                host=host,
-                hosts=hosts,
-                timeout=timeout,
-                pool_size=pool_size,
-                server_count=server_count,
-                connections_per_server=connections_per_server,
-                heartbeat_interval=heartbeat_interval,
-            )
-            await asyncio.to_thread(runtime_client.connect)
-        gateway = _Gateway(runtime_client)
-        hub = _QuoteHub(runtime_client)
         try:
+            if runtime_client is None:
+                runtime_client = TdxClient(
+                    host=host,
+                    hosts=hosts,
+                    timeout=timeout,
+                    pool_size=pool_size,
+                    server_count=server_count,
+                    connections_per_server=connections_per_server,
+                    heartbeat_interval=heartbeat_interval,
+                )
+                await _wait_for_worker(
+                    asyncio.get_running_loop().run_in_executor(
+                        control, runtime_client.connect
+                    )
+                )
+            gateway = _Gateway(runtime_client)
+            hub = _QuoteHub(runtime_client, control)
             yield
         finally:
-            assert hub is not None
-            await hub.close()
-            if owns_client and runtime_client is not None:
-                await asyncio.to_thread(runtime_client.close)
+            try:
+                if hub is not None:
+                    await hub.close()
+            finally:
+                try:
+                    await calls.close()
+                finally:
+                    try:
+                        if owns_client and runtime_client is not None:
+                            await _wait_for_worker(
+                                asyncio.get_running_loop().run_in_executor(
+                                    control, runtime_client.close
+                                )
+                            )
+                    finally:
+                        control.shutdown(wait=True)
 
     app = FastAPI(
         title="eltdx HTTP/WebSocket gateway",
@@ -446,7 +548,7 @@ def create_app(
     async def rpc(body: Any = Body(...)) -> Any:
         try:
             request = _parse_request(body)
-            result = await asyncio.to_thread(
+            result = await calls.run(
                 active_gateway().call_json, request.method, request.params
             )
             return {
@@ -478,7 +580,7 @@ def create_app(
                     elif request.method == _UNSUBSCRIBE_METHOD:
                         result = await _unsubscribe(hub, request.params)
                     else:
-                        result = await asyncio.to_thread(
+                        result = await calls.run(
                             active_gateway().call_json,
                             request.method,
                             request.params,
@@ -600,6 +702,8 @@ def _jsonable(value: Any) -> Any:
 
 
 def _status_code(exc: BaseException) -> int:
+    if isinstance(exc, GatewayBusyError):
+        return 503
     if isinstance(exc, GatewayMethodError):
         return 404
     if isinstance(exc, GatewayRequestError) or isinstance(exc, (TypeError, ValueError)):
@@ -638,9 +742,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="comma-separated 7709 host:port candidates",
     )
     parser.add_argument("--timeout", type=float, default=8.0)
-    parser.add_argument("--pool-size", type=int, default=None)
-    parser.add_argument("--server-count", type=int, default=DEFAULT_SERVER_COUNT)
-    parser.add_argument("--connections-per-server", type=int, default=None)
+    parser.add_argument(
+        "--pool-size",
+        type=int,
+        default=None,
+        help="total SDK connections (default 1), independent of request admission",
+    )
+    parser.add_argument(
+        "--server-count",
+        type=int,
+        default=DEFAULT_SERVER_COUNT,
+        help="number of upstream servers (default 1)",
+    )
+    parser.add_argument(
+        "--connections-per-server",
+        type=int,
+        default=None,
+        help="connections per server, multiplied by --server-count",
+    )
+    parser.add_argument(
+        "--max-concurrent-requests",
+        type=int,
+        default=_DEFAULT_MAX_CONCURRENT_REQUESTS,
+        help="maximum admitted blocking RPCs (default 4), excess requests receive 503",
+    )
     parser.add_argument("--log-level", default="info")
     args = parser.parse_args(argv)
 
@@ -662,6 +787,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         pool_size=args.pool_size,
         server_count=args.server_count,
         connections_per_server=args.connections_per_server,
+        max_concurrent_requests=args.max_concurrent_requests,
     )
     uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level)
     return 0

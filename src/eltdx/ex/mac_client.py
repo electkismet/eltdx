@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from operator import index
+from queue import Empty, SimpleQueue
 from sys import modules as _MODULES
 from threading import Event
 from types import TracebackType
@@ -450,8 +451,11 @@ class MacExClient:
             return {}
         workers = min(workers, len(targets))
         stopped = Event()
+        pending = SimpleQueue()
+        for position, target in enumerate(targets):
+            pending.put((position, target))
 
-        def run_bucket(worker: int) -> list[tuple[tuple[int, str], list[MacBar] | Exception]]:
+        def run_worker(worker: int) -> list[tuple[int, list[MacBar] | Exception]]:
             offset = worker % len(host_pool)
             ordered = host_pool[offset:] + host_pool[:offset]
             client = type(self)(
@@ -459,8 +463,10 @@ class MacExClient:
             )
             rows = []
             try:
-                for market, code in targets[worker::workers]:
-                    if stopped.is_set():
+                while not stopped.is_set():
+                    try:
+                        position, (market, code) = pending.get_nowait()
+                    except Empty:
                         break
                     try:
                         value = client.goods_kline(
@@ -468,19 +474,22 @@ class MacExClient:
                         )
                     except Exception as error:
                         value = error
-                    rows.append(((market, code), value))
+                    rows.append((position, value))
+            except BaseException:
+                stopped.set()
+                raise
             finally:
                 client.close()
             return rows
 
         with ThreadPoolExecutor(max_workers=workers) as pool:
             try:
-                buckets = list(pool.map(run_bucket, range(workers)))
+                completed = list(pool.map(run_worker, range(workers)))
             except BaseException:
                 stopped.set()
                 raise
-        collected = dict(row for bucket in buckets for row in bucket)
-        results = {key: collected[key] for key in targets}
+        collected = dict(row for rows in completed for row in rows)
+        results = {key: collected[position] for position, key in enumerate(targets)}
         if on_error == "raise":
             for value in results.values():
                 if isinstance(value, Exception):

@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::net::{IpAddr, SocketAddr};
 
 use eltdx::types::*;
 use eltdx::{OperationOptions, TdxClient};
@@ -14,19 +13,58 @@ fn with_client(
     call: impl FnOnce(&TdxClient, &OperationOptions) -> Result<Value>,
 ) -> Result<Value> {
     let duration = timeout(args.timeout)?;
-    let mut builder = TdxClient::builder().request_timeout(duration);
-    if let Some(host) = args.host.as_deref().filter(|host| !host.is_empty()) {
-        let endpoint = if let Ok(ip) = host.parse::<IpAddr>() {
-            SocketAddr::new(ip, 7709)
-        } else {
-            host.parse()?
-        };
+    let mut builder = args
+        .connections
+        .apply(TdxClient::builder().request_timeout(duration), None);
+    if let Some(hosts) = args.host.as_deref().or(args.hosts.as_deref()) {
+        let endpoints = crate::connection_args::endpoints(hosts)
+            .map_err(|error| -> Box<dyn std::error::Error> { error })?;
         builder = builder
-            .endpoints(vec![endpoint])
-            .money_flow_endpoints(vec![endpoint]);
+            .endpoints(endpoints.clone())
+            .auction_endpoints(endpoints.clone())
+            .money_flow_endpoints(endpoints);
     }
     let client = builder.build()?;
     finish(call(&client, &operation(duration, raw)), client.close())
+}
+
+#[cfg(test)]
+mod connection_tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn hq_commands_apply_custom_connection_layout() -> Result<()> {
+        let parsed = Cli::try_parse_from([
+            "eltdx",
+            "quote",
+            "sh600000",
+            "--hosts",
+            "127.0.0.1:7709,127.0.0.2:7709",
+            "--server-count",
+            "2",
+            "--connections-per-server",
+            "5",
+            "--runtime-workers",
+            "3",
+            "--connect-concurrency",
+            "3",
+        ])?;
+        let Some(Commands::Quote(arguments)) = parsed.command else {
+            panic!("expected the quote command");
+        };
+        with_client(arguments.common, false, |client, _| {
+            let config = client.config();
+            assert_eq!(config.pool_size(), 10);
+            assert_eq!(config.server_count(), 2);
+            assert_eq!(config.runtime_workers(), 3);
+            assert_eq!(config.connect_concurrency(), 3);
+            assert_eq!(config.auction_endpoints(), config.endpoints());
+            assert_eq!(config.money_flow_endpoints(), config.endpoints());
+            Ok(object! { "ready" => true })
+        })?;
+        Ok(())
+    }
 }
 
 pub(super) fn ids(values: &[String]) -> Result<Vec<SecurityId>> {

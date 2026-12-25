@@ -29,8 +29,8 @@ use crate::types::{
 use super::bar_collection::{order_bar_pages, walk_bar_pages, BarCollectionPolicy, BarOrder};
 use super::pagination::{advance_offset, CollectionLimits};
 use super::{
-    aggregate_meta, allocation_error, checked_ids, endpoint_engine, result_meta, verify_cursor,
-    ServiceSource,
+    aggregate_meta, allocation_error, checked_ids, collection_work_limits, endpoint_engine,
+    result_meta, retry_collection, verify_cursor, ServiceSource,
 };
 
 const MAX_WIRE_OFFSET: u32 = u16::MAX as u32;
@@ -97,12 +97,12 @@ impl KlineService {
         checked_ids(std::slice::from_ref(id))?;
         query.validate()?;
         validate_page_options(query.pages())?;
-        let continuation_pages = query.pages().max_pages().saturating_sub(1);
-        context.set_work_limits(WorkLimits {
-            pages: std::num::NonZeroUsize::new(continuation_pages),
-            records: Some(query.pages().max_records()),
-            bytes: None,
-        })?;
+        context.set_work_limits(collection_work_limits(
+            1,
+            query.pages().max_pages(),
+            query.pages().max_records(),
+            self.config.extra_attempt_budget(),
+        ))?;
         self.collect_with_parent_context(context, id, query)
     }
 
@@ -125,22 +125,20 @@ impl KlineService {
             context,
             Some(metadata.version()),
         )?;
-        let mut pin = self.executor.acquire_pin(&engine, context)?;
-        let result =
-            self.collect_ordinary_with(context, id, query, &metadata, &engine, Some(pin.handle()?));
-        match result {
-            Ok(series) => {
-                self.executor.release_pin(context, &mut pin, None)?;
-                Ok(series)
-            }
-            Err(root) => match self.executor.release_pin(context, &mut pin, Some(root)) {
-                Err(error) => Err(error),
-                Ok(()) => Err(Error::new(
-                    ErrorKind::Internal,
-                    "K-line child cleanup lost its root failure",
-                )),
-            },
-        }
+        retry_collection(context, None, |attempt_context| {
+            let mut pin = self.executor.acquire_pin(&engine, attempt_context)?;
+            let result = pin.handle().and_then(|handle| {
+                self.collect_ordinary_with(
+                    attempt_context,
+                    id,
+                    query,
+                    &metadata,
+                    &engine,
+                    Some(handle),
+                )
+            });
+            self.release_pinned(attempt_context, &mut pin, result)
+        })
     }
 
     pub fn page_many(
@@ -181,34 +179,27 @@ impl KlineService {
             .collect::<Result<Vec<_>>>()?;
         let engine = self.engine_for_cursor(&context, query.cursor())?;
         let metadata = self.capture_metadata(&context, ids)?;
-        let mut pin = self.executor.acquire_pin(&engine, &context)?;
-        let result = (|| {
-            let mut items = Vec::new();
-            let mut metas = Vec::new();
-            items.try_reserve(ids.len()).map_err(allocation_error)?;
-            metas.try_reserve(ids.len()).map_err(allocation_error)?;
-            for (index, (id, request)) in ids.iter().zip(requests).enumerate() {
-                context.check_boundary(TimeoutPhase::Admission)?;
-                let series = self.page_ordinary_with(
-                    &context,
-                    id,
-                    query,
+        let context = Arc::new(context);
+        let service = self.clone();
+        let query = query.clone();
+        let task_metadata = Arc::clone(&metadata);
+        let series = crate::scheduling::map_ordered(
+            &context,
+            self.config.pool_size().min(ids.len()),
+            ids.iter().cloned().zip(requests).collect(),
+            move |_index, (id, request), context| {
+                service.page_ordinary_with(
+                    context,
+                    &id,
+                    &query,
                     request,
-                    &metadata,
+                    &task_metadata,
                     &engine,
-                    Some(pin.handle()?),
-                )?;
-                metas.push(series.meta().clone());
-                items.push(BatchItem::new(
-                    index,
-                    id.clone(),
-                    BatchItemState::Present(series),
-                ));
-            }
-            let meta = aggregate_meta(&context, &metas, Some(metadata.version()))?;
-            Ok(BatchOutcome::with_meta(items, meta))
-        })();
-        self.finish_pinned(&context, &mut pin, result)
+                    None,
+                )
+            },
+        )?;
+        finish_many(&context, series, metadata.version())
     }
 
     pub fn collect_many(
@@ -234,50 +225,40 @@ impl KlineService {
         checked_ids(ids)?;
         let _ = query.validate()?;
         validate_page_options(query.pages())?;
-        let pages = ids
-            .len()
-            .checked_mul(query.pages().max_pages())
-            .ok_or_else(|| limit_error("batch page limit overflows"))?;
-        let records = ids
-            .len()
-            .checked_mul(query.pages().max_records())
-            .ok_or_else(|| limit_error("batch record limit overflows"))?;
-        context.set_work_limits(WorkLimits {
-            pages: pages
-                .checked_sub(ids.len())
-                .and_then(std::num::NonZeroUsize::new),
-            records: Some(records),
-            bytes: None,
-        })?;
+        context.set_work_limits(collection_work_limits(
+            ids.len(),
+            query.pages().max_pages(),
+            query.pages().max_records(),
+            self.config.extra_attempt_budget(),
+        ))?;
         let engine = self.engine_for_cursor(&context, query.cursor())?;
         let metadata = self.capture_metadata(&context, ids)?;
-        let mut pin = self.executor.acquire_pin(&engine, &context)?;
-        let result = (|| {
-            let mut items = Vec::new();
-            let mut metas = Vec::new();
-            items.try_reserve(ids.len()).map_err(allocation_error)?;
-            metas.try_reserve(ids.len()).map_err(allocation_error)?;
-            for (index, id) in ids.iter().enumerate() {
-                context.check_boundary(TimeoutPhase::Admission)?;
-                let series = self.collect_ordinary_with(
-                    &context,
-                    id,
-                    query,
-                    &metadata,
-                    &engine,
-                    Some(pin.handle()?),
-                )?;
-                metas.push(series.meta().clone());
-                items.push(BatchItem::new(
-                    index,
-                    id.clone(),
-                    BatchItemState::Present(series),
-                ));
-            }
-            let meta = aggregate_meta(&context, &metas, Some(metadata.version()))?;
-            Ok(BatchOutcome::with_meta(items, meta))
-        })();
-        self.finish_pinned(&context, &mut pin, result)
+        let context = Arc::new(context);
+        let service = self.clone();
+        let query = query.clone();
+        let task_metadata = Arc::clone(&metadata);
+        let series = crate::scheduling::map_ordered(
+            &context,
+            self.config.pool_size().min(ids.len()),
+            ids.to_vec(),
+            move |_index, id, context| {
+                retry_collection(context, None, |attempt_context| {
+                    let mut pin = service.executor.acquire_pin(&engine, attempt_context)?;
+                    let result = pin.handle().and_then(|handle| {
+                        service.collect_ordinary_with(
+                            attempt_context,
+                            &id,
+                            &query,
+                            &task_metadata,
+                            &engine,
+                            Some(handle),
+                        )
+                    });
+                    service.release_pinned(attempt_context, &mut pin, result)
+                })
+            },
+        )?;
+        finish_many(&context, series, metadata.version())
     }
 
     pub fn delisted_page(
@@ -311,12 +292,12 @@ impl KlineService {
         checked_ids(std::slice::from_ref(id))?;
         query.validate()?;
         validate_page_options(query.pages())?;
-        let continuation_pages = query.pages().max_pages().saturating_sub(1);
-        context.set_work_limits(WorkLimits {
-            pages: std::num::NonZeroUsize::new(continuation_pages),
-            records: Some(query.pages().max_records()),
-            bytes: None,
-        })?;
+        context.set_work_limits(collection_work_limits(
+            1,
+            query.pages().max_pages(),
+            query.pages().max_records(),
+            self.config.extra_attempt_budget(),
+        ))?;
         let engine = self.engine_for_cursor(&context, query.cursor())?;
         let metadata = self.capture_metadata(&context, std::slice::from_ref(id))?;
         verify_cursor(
@@ -326,16 +307,22 @@ impl KlineService {
             &context,
             Some(metadata.version()),
         )?;
-        let mut pin = self.executor.acquire_pin(&engine, &context)?;
-        let result = self.collect_delisted_with(
-            &context,
-            id,
-            query,
-            &metadata,
-            &engine,
-            Some(pin.handle()?),
-        );
-        self.finish_pinned(&context, &mut pin, result)
+        let result = retry_collection(&context, None, |attempt_context| {
+            let mut pin = self.executor.acquire_pin(&engine, attempt_context)?;
+            let result = pin.handle().and_then(|handle| {
+                self.collect_delisted_with(
+                    attempt_context,
+                    id,
+                    query,
+                    &metadata,
+                    &engine,
+                    Some(handle),
+                )
+            });
+            self.release_pinned(attempt_context, &mut pin, result)
+        })?;
+        context.finish()?;
+        Ok(result)
     }
 
     pub fn delisted_page_many(
@@ -379,35 +366,27 @@ impl KlineService {
             .collect::<Result<Vec<_>>>()?;
         let engine = self.engine.clone();
         let metadata = self.capture_metadata(&context, ids)?;
-        let mut pin = self.executor.acquire_pin(&engine, &context)?;
-        let result = (|| {
-            let mut items = Vec::new();
-            let mut metas = Vec::new();
-            items.try_reserve(ids.len()).map_err(allocation_error)?;
-            metas.try_reserve(ids.len()).map_err(allocation_error)?;
-            for (index, (id, request)) in ids.iter().zip(requests).enumerate() {
-                let series = self.page_delisted_with(
-                    &context,
-                    id,
-                    query,
+        let context = Arc::new(context);
+        let service = self.clone();
+        let query = query.clone();
+        let task_metadata = Arc::clone(&metadata);
+        let series = crate::scheduling::map_ordered(
+            &context,
+            self.config.pool_size().min(ids.len()),
+            ids.iter().cloned().zip(requests).collect(),
+            move |_index, (id, request), context| {
+                service.page_delisted_with(
+                    context,
+                    &id,
+                    &query,
                     request,
-                    &metadata,
+                    &task_metadata,
                     &engine,
-                    Some(pin.handle()?),
-                )?;
-                metas.push(series.meta().clone());
-                items.push(BatchItem::new(
-                    index,
-                    id.clone(),
-                    BatchItemState::Present(series),
-                ));
-            }
-            Ok(BatchOutcome::with_meta(
-                items,
-                aggregate_meta(&context, &metas, Some(metadata.version()))?,
-            ))
-        })();
-        self.finish_pinned(&context, &mut pin, result)
+                    None,
+                )
+            },
+        )?;
+        finish_many(&context, series, metadata.version())
     }
 
     pub fn delisted_collect_many(
@@ -435,51 +414,40 @@ impl KlineService {
         }
         checked_ids(ids)?;
         let _ = query.validate()?;
-        let pages = ids
-            .len()
-            .checked_mul(query.pages().max_pages())
-            .ok_or_else(|| limit_error("batch page limit overflows"))?;
-        let records = ids
-            .len()
-            .checked_mul(query.pages().max_records())
-            .ok_or_else(|| limit_error("batch record limit overflows"))?;
-        context.set_work_limits(WorkLimits {
-            pages: pages
-                .checked_sub(ids.len())
-                .and_then(std::num::NonZeroUsize::new),
-            records: Some(records),
-            bytes: None,
-        })?;
+        context.set_work_limits(collection_work_limits(
+            ids.len(),
+            query.pages().max_pages(),
+            query.pages().max_records(),
+            self.config.extra_attempt_budget(),
+        ))?;
         let engine = self.engine.clone();
         let metadata = self.capture_metadata(&context, ids)?;
-        let mut pin = self.executor.acquire_pin(&engine, &context)?;
-        let result = (|| {
-            let mut items = Vec::new();
-            let mut metas = Vec::new();
-            items.try_reserve(ids.len()).map_err(allocation_error)?;
-            metas.try_reserve(ids.len()).map_err(allocation_error)?;
-            for (index, id) in ids.iter().enumerate() {
-                let series = self.collect_delisted_with(
-                    &context,
-                    id,
-                    query,
-                    &metadata,
-                    &engine,
-                    Some(pin.handle()?),
-                )?;
-                metas.push(series.meta().clone());
-                items.push(BatchItem::new(
-                    index,
-                    id.clone(),
-                    BatchItemState::Present(series),
-                ));
-            }
-            Ok(BatchOutcome::with_meta(
-                items,
-                aggregate_meta(&context, &metas, Some(metadata.version()))?,
-            ))
-        })();
-        self.finish_pinned(&context, &mut pin, result)
+        let context = Arc::new(context);
+        let service = self.clone();
+        let query = query.clone();
+        let task_metadata = Arc::clone(&metadata);
+        let series = crate::scheduling::map_ordered(
+            &context,
+            self.config.pool_size().min(ids.len()),
+            ids.to_vec(),
+            move |_index, id, context| {
+                retry_collection(context, None, |attempt_context| {
+                    let mut pin = service.executor.acquire_pin(&engine, attempt_context)?;
+                    let result = pin.handle().and_then(|handle| {
+                        service.collect_delisted_with(
+                            attempt_context,
+                            &id,
+                            &query,
+                            &task_metadata,
+                            &engine,
+                            Some(handle),
+                        )
+                    });
+                    service.release_pinned(attempt_context, &mut pin, result)
+                })
+            },
+        )?;
+        finish_many(&context, series, metadata.version())
     }
 
     fn page_in_context(
@@ -1064,7 +1032,7 @@ impl KlineService {
         Ok((self.executor.decode_received(context, raw)?, page_payload))
     }
 
-    fn finish_pinned<T>(
+    fn release_pinned<T>(
         &self,
         context: &OperationContext,
         pin: &mut crate::session::PinnedSession,
@@ -1073,7 +1041,6 @@ impl KlineService {
         match result {
             Ok(value) => {
                 self.executor.release_pin(context, pin, None)?;
-                context.finish()?;
                 Ok(value)
             }
             Err(root) => match self.executor.release_pin(context, pin, Some(root)) {
@@ -1085,6 +1052,28 @@ impl KlineService {
             },
         }
     }
+}
+
+fn finish_many(
+    context: &OperationContext,
+    series: Vec<KlineSeries>,
+    metadata_version: u64,
+) -> Result<BatchOutcome<KlineSeries>> {
+    let mut items = Vec::new();
+    let mut metas = Vec::new();
+    items.try_reserve(series.len()).map_err(allocation_error)?;
+    metas.try_reserve(series.len()).map_err(allocation_error)?;
+    for (index, series) in series.into_iter().enumerate() {
+        metas.push(series.meta().clone());
+        items.push(BatchItem::new(
+            index,
+            series.id().clone(),
+            BatchItemState::Present(series),
+        ));
+    }
+    let meta = aggregate_meta(context, &metas, Some(metadata_version))?;
+    context.finish()?;
+    Ok(BatchOutcome::with_meta(items, meta))
 }
 
 #[allow(

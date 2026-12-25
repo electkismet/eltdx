@@ -15,7 +15,7 @@ from eltdx.protocol.commands import command_code
 from eltdx.models import TradeBatch, TradePage
 from eltdx.transport.native import native_module
 
-from .base import ApiBase
+from .base import ApiBase, _native_batch_methods
 
 
 class TradeApi(ApiBase):
@@ -37,6 +37,7 @@ class TradeApi(ApiBase):
                     item, start=start, count=count, include_raw=include_raw
                 ),
                 batch_size,
+                native=("today_ticks", dict(start=start, count=count, include_raw=include_raw), {}),
             )
         return self._query("today_ticks", code=code, start=start, count=count, include_raw=include_raw)
 
@@ -63,6 +64,8 @@ class TradeApi(ApiBase):
                     include_raw=include_raw,
                 ),
                 batch_size,
+                native=("historical_ticks", dict(trading_date=trading_date, start=start,
+                                                  count=count, include_raw=include_raw), {}),
             )
         return self._query(
             "historical_ticks",
@@ -94,6 +97,8 @@ class TradeApi(ApiBase):
                     include_raw=include_raw,
                 ),
                 batch_size,
+                native=("today_ticks", dict(start=0, count=page_size, include_raw=include_raw),
+                        dict(collect=True, max_pages=max_pages)),
             )
         return self._all(code, None, page_size=page_size, max_pages=max_pages, include_raw=include_raw)
 
@@ -119,6 +124,9 @@ class TradeApi(ApiBase):
                     include_raw=include_raw,
                 ),
                 batch_size,
+                native=("historical_ticks", dict(trading_date=trading_date, start=0,
+                                                  count=page_size, include_raw=include_raw),
+                        dict(collect=True, max_pages=max_pages)),
             )
         return self._all(code, trading_date, page_size=page_size, max_pages=max_pages, include_raw=include_raw)
 
@@ -143,6 +151,8 @@ class TradeApi(ApiBase):
                     include_raw=include_raw,
                 ),
                 batch_size,
+                native=("historical_ticks", dict(trading_date=trading_date, start=start,
+                                                  count=count, include_raw=include_raw), dict(bulk=True)),
             )
         payload = dict(code=code, trading_date=trading_date, start=start,
                        count=count, include_raw=include_raw)
@@ -179,6 +189,7 @@ class TradeApi(ApiBase):
                     item, start=start, count=count, include_raw=include_raw,
                 ),
                 batch_size,
+                native=("today_ticks", dict(start=start, count=count, include_raw=include_raw), dict(bulk=True)),
             )
         payload = dict(code=code, start=start, count=count, include_raw=include_raw)
         bulk_execute = getattr(self._transport, "execute_trade_batch", None)
@@ -216,6 +227,8 @@ class TradeApi(ApiBase):
                     include_raw=include_raw,
                 ),
                 batch_size,
+                native=("today_ticks", dict(start=0, count=page_size, include_raw=include_raw),
+                        dict(collect=True, bulk=True, max_pages=max_pages)),
             )
         if self._native_collect_arguments(code, None, page_size, include_raw, max_pages, bulk=True):
             return self._transport.sdk_trade_read(
@@ -261,6 +274,9 @@ class TradeApi(ApiBase):
                     include_raw=include_raw,
                 ),
                 batch_size,
+                native=("historical_ticks", dict(trading_date=trading_date, start=0,
+                                                  count=page_size, include_raw=include_raw),
+                        dict(collect=True, bulk=True, max_pages=max_pages)),
             )
         if self._native_collect_arguments(code, trading_date, page_size, include_raw, max_pages, bulk=True):
             return self._transport.sdk_trade_read(
@@ -307,6 +323,8 @@ class TradeApi(ApiBase):
                     include_raw=include_raw,
                 ),
                 batch_size,
+                native=("today_ticks", dict(start=0, count=page_size, include_raw=include_raw),
+                        dict(opening=True, max_pages=max_pages)),
             )
         return self._find_opening_match(code, None, page_size=page_size, max_pages=max_pages, include_raw=include_raw)
 
@@ -334,6 +352,9 @@ class TradeApi(ApiBase):
                     include_raw=include_raw,
                 ),
                 batch_size,
+                native=("historical_ticks", dict(trading_date=trading_date, start=0,
+                                                  count=page_size, include_raw=include_raw),
+                        dict(opening=True, max_pages=max_pages)),
             )
         return self._find_opening_match(code, trading_date, page_size=page_size, max_pages=max_pages, include_raw=include_raw)
 
@@ -342,12 +363,36 @@ class TradeApi(ApiBase):
         codes: Sequence[str],
         query: Callable[[str], Any],
         batch_size: int | None,
+        *,
+        native=None,
     ) -> dict[str, Any]:
         normalized = _normalize_codes(codes)
         workers = _batch_workers(self._transport, len(normalized), batch_size)
-        with ThreadPoolExecutor(max_workers=workers) as executor:
-            # Submit only one worker-sized chunk at a time so large code lists
-            # do not fill the transport's pending-request queue.
+        if native is not None and self._can_native_batch(
+            TradeApi, _NATIVE_TRADE_BATCH_METHODS, ThreadPoolExecutor,
+        ):
+            name, payload, options = native
+            maximum = options.get("max_pages")
+            if (
+                type(payload["start"]) in (int, bool)
+                and type(payload["count"]) in (int, bool)
+                and type(payload["include_raw"]) is bool
+                and type(payload.get("trading_date")) in (type(None), str, int, bool, date, datetime)
+                and type(maximum) in (type(None), int, bool, float)
+            ):
+                paged = options.get("collect", False) or options.get("opening", False)
+                if paged:
+                    _validate_page_size(payload["count"])
+                    if maximum is not None and maximum <= 0:
+                        raise ValueError("max_pages must be positive or None")
+                    options = dict(options, max_pages=_native_page_limit(maximum))
+                values = self._transport._sdk_batch(
+                    "trade_read" if paged else "trades", command_code(name),
+                    [dict(payload, code=item) for item in normalized],
+                    workers=workers, **options,
+                )
+                return dict(zip(normalized, values))
+        with self._batch_executor(workers, ThreadPoolExecutor) as executor:
             results = native_module().map_batches(executor, normalized, query, workers)
         return results
 
@@ -431,6 +476,7 @@ class TradeApi(ApiBase):
 _NATIVE_TRADE_PAGE_METHODS = {
     name: getattr(TradeApi, name) for name in ("today", "history", "today_batch", "history_batch")
 }
+_NATIVE_TRADE_BATCH_METHODS = _native_batch_methods(TradeApi)
 
 
 def _native_page_limit(value):

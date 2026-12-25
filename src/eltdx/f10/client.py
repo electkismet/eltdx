@@ -13,8 +13,10 @@ from urllib.request import Request, urlopen
 
 from eltdx.exceptions import ProtocolError, TransportError
 from eltdx.protocol.unit import MARKET_TO_ID, split_code
+from eltdx.transport._config import positive_int
 
 from ._http import open_ipv4_first
+from ._pool import _HTTPPool
 
 from .models import (
     BoardMember,
@@ -83,6 +85,8 @@ _MARKET_REPORT_SECTION_ALIASES: dict[str, str] = {
 
 #: 分页拉取时的单页条数上限（服务端实测接受 100）。
 _MAX_PAGE_SIZE = 100
+_BUILTIN_URLOPEN = urlopen
+_BUILTIN_IPV4_OPEN = open_ipv4_first
 
 
 class F10Client:
@@ -91,6 +95,8 @@ class F10Client:
     The gateway has one physical HTTP endpoint and many logical Entry names.
     ``call`` exposes the raw Entry model; the other methods are thin product
     wrappers that fill the Entry name and parameter order for common pages.
+    ``close`` permanently closes the client and cancels pending requests.
+    Create a new client to open another pool after closing.
     """
 
     def __init__(
@@ -100,9 +106,15 @@ class F10Client:
         limit_board_ladder_base_url: str | None = None,
         mg_hk_base_url: str | None = None,
         timeout: float = 8.0,
+        max_concurrency: int = 4,
         prefer_ipv4: bool = True,
         headers: Mapping[str, str] | None = None,
     ) -> None:
+        concurrency = positive_int("max_concurrency", max_concurrency)
+        self._max_concurrency = concurrency
+        self._http_pool = _HTTPPool(concurrency)
+        self._request_slots = self._http_pool
+        self._native_history_batch = None
         self.base_url = base_url
         self.limit_board_ladder_base_url = (
             DEFAULT_LIMIT_BOARD_LADDER_BASE_URL
@@ -120,6 +132,24 @@ class F10Client:
         }
         if headers:
             self.headers.update(headers)
+
+    @property
+    def max_concurrency(self) -> int:
+        return self._max_concurrency
+
+    def close(self) -> None:
+        """Close all connections and wake waiters. Repeated calls are safe."""
+
+        self._http_pool.close()
+        if self._native_history_batch is not None:
+            self._native_history_batch.close()
+
+    def __enter__(self) -> F10Client:
+        self._http_pool.ensure_open()
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> None:
+        self.close()
 
     def call(self, entry: str, body: Any | None = None, *, params: Sequence[Any] | None = None) -> F10Response:
         """Call any TQLEX Entry.
@@ -2340,28 +2370,35 @@ class F10Client:
     def _post(self, entry: str, body: Any) -> F10Response:
         from eltdx._native_abi import load_native
 
-        request = load_native().f10_prepare_request(self, entry, body, _MODULES[__name__])
-        try:
-            if self.prefer_ipv4:
-                with open_ipv4_first(request, timeout=self.timeout) as response:
+        with self._request_slots:
+            request = load_native().f10_prepare_request(self, entry, body, _MODULES[__name__])
+            try:
+                opener = open_ipv4_first if self.prefer_ipv4 else urlopen
+                builtin_opener = _BUILTIN_IPV4_OPEN if self.prefer_ipv4 else _BUILTIN_URLOPEN
+                if opener is builtin_opener:
+                    response = self._http_pool.open(
+                        request, timeout=self.timeout, prefer_ipv4=self.prefer_ipv4
+                    )
+                else:
+                    response = opener(request, timeout=self.timeout)
+                with response:
                     raw_bytes = response.read()
-            else:
-                with urlopen(request, timeout=self.timeout) as response:
-                    raw_bytes = response.read()
-        except HTTPError as exc:
-            raise TransportError(f"TQLEX HTTP error {exc.code} for {entry}") from exc
-        except URLError as exc:
-            raise TransportError(f"TQLEX request failed for {entry}: {exc.reason}") from exc
-        except TimeoutError as exc:
-            raise TransportError(f"TQLEX request timed out for {entry}") from exc
+                self._http_pool.ensure_open()
+            except HTTPError as exc:
+                exc.close()
+                raise TransportError(f"TQLEX HTTP error {exc.code} for {entry}") from exc
+            except URLError as exc:
+                raise TransportError(f"TQLEX request failed for {entry}: {exc.reason}") from exc
+            except TimeoutError as exc:
+                raise TransportError(f"TQLEX request timed out for {entry}") from exc
 
-        try:
-            raw = json.loads(raw_bytes.decode("utf-8-sig"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ProtocolError(f"TQLEX returned invalid JSON for {entry}") from exc
-        if not isinstance(raw, dict):
-            raise ProtocolError(f"TQLEX returned non-object JSON for {entry}")
-        return parse_tqlex_response(entry, body, raw)
+            try:
+                raw = json.loads(raw_bytes.decode("utf-8-sig"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ProtocolError(f"TQLEX returned invalid JSON for {entry}") from exc
+            if not isinstance(raw, dict):
+                raise ProtocolError(f"TQLEX returned non-object JSON for {entry}")
+            return parse_tqlex_response(entry, body, raw)
 
 
 def parse_tqlex_response(entry: str, request_body: Any, raw: Mapping[str, Any]) -> F10Response:

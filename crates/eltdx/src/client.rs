@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use eltdx_protocol::commands::session::HeartbeatRequest;
 use eltdx_protocol::{CommandRequest, CommandResponse};
-use eltdx_runtime::engine::{Engine, EngineConfig, EngineConfigOptions};
+use eltdx_runtime::engine::Engine;
 
 use crate::config::{ClientConfig, ConfigDraft};
 use crate::error::{Error, ErrorKind, Result, TimeoutPhase};
@@ -34,7 +34,37 @@ impl ClientBuilder {
     }
 
     pub fn pool_size(mut self, count: usize) -> Self {
-        self.draft.pool_size = count;
+        self.draft.pool_size = Some(count);
+        self
+    }
+
+    pub fn server_count(mut self, count: usize) -> Self {
+        self.draft.server_count = count;
+        self
+    }
+
+    pub fn connections_per_server(mut self, count: usize) -> Self {
+        self.draft.connections_per_server = Some(count);
+        self
+    }
+
+    pub fn runtime_workers(mut self, count: usize) -> Self {
+        self.draft.runtime_workers = Some(count);
+        self
+    }
+
+    pub fn max_connections_per_host(mut self, count: usize) -> Self {
+        self.draft.max_connections_per_host = Some(count);
+        self
+    }
+
+    pub fn connect_concurrency(mut self, count: usize) -> Self {
+        self.draft.connect_concurrency = Some(count);
+        self
+    }
+
+    pub fn connect_concurrency_per_host(mut self, count: usize) -> Self {
+        self.draft.connect_concurrency_per_host = Some(count);
         self
     }
 
@@ -135,25 +165,17 @@ impl ClientBuilder {
 }
 
 pub(crate) fn engine_with_hosts(config: &ClientConfig, hosts: Vec<String>) -> Result<Engine> {
-    let engine_config = EngineConfig::new(
-        hosts,
-        config.request_timeout().as_secs_f64(),
-        EngineConfigOptions {
-            pool_size: config.pool_size(),
-            runtime_workers: None,
-            server_count: 1,
-            max_connections_per_host: None,
-            connect_concurrency: Some(1),
-            connect_concurrency_per_host: Some(1),
-            global_raw_bytes: None,
-            global_decoded_bytes: None,
-            heartbeat_interval: config.heartbeat_interval().map(|value| value.as_secs_f64()),
-            max_pending_requests: 256,
-            push_queue_size: 1_024,
-            push_queue_bytes: 64 * 1024 * 1024,
-        },
-    )
-    .map_err(Error::from_runtime)?;
+    let engine_config = config.engine_config(hosts)?;
+    Engine::new(engine_config.with_connection_limit(config.connection_limit.clone()))
+        .map_err(Error::from_runtime)
+}
+
+pub(crate) fn engine_for_endpoint(
+    config: &ClientConfig,
+    endpoint: String,
+    probe: bool,
+) -> Result<Engine> {
+    let engine_config = config.endpoint_config(endpoint, probe)?;
     Engine::new(engine_config.with_connection_limit(config.connection_limit.clone()))
         .map_err(Error::from_runtime)
 }
@@ -254,6 +276,27 @@ impl TdxClient {
 
     pub fn config(&self) -> &ClientConfig {
         &self.config
+    }
+
+    pub fn connected_hosts(&self) -> Result<Vec<SocketAddr>> {
+        self.engine
+            .pool_diagnostics()
+            .map_err(Error::from_runtime)?
+            .actors
+            .into_iter()
+            .filter(|actor| {
+                actor.actor_alive
+                    && actor.state == eltdx_runtime::diagnostics::RuntimeState::Running
+                    && actor.tcp_state == eltdx_runtime::diagnostics::TcpState::Ready
+            })
+            .filter_map(|actor| actor.connected_host)
+            .map(|host| {
+                host.parse().map_err(|error| {
+                    Error::new(ErrorKind::Internal, "connected endpoint is invalid")
+                        .with_source(error)
+                })
+            })
+            .collect()
     }
 
     /// Starts the lazy HQ runtime and confirms the protocol handshake with a heartbeat.

@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -20,15 +19,15 @@ use crate::metadata::MetadataSnapshot;
 use crate::operation::{ChildPurpose, OperationContext, OperationOptions, WorkLimits};
 use crate::types::{
     BatchItem, BatchItemState, BatchOutcome, DataPage, EndEvidence, EventTime, MarketDateChoice,
-    NumericValue, PageCursor, Price, Quantity, QuantityUnit, ResultMeta, SecurityId, SourceStamp,
-    TradeColumns, TradeEventKind, TradePage, TradeQuery, TradeSide, TradeTick, TradingDate,
-    ValueProvenance,
+    NumericValue, PageCursor, Price, Quantity, QuantityUnit, RawPolicy, ResultMeta, SecurityId,
+    SourceStamp, TradeColumns, TradeEventKind, TradePage, TradeQuery, TradeSide, TradeTick,
+    TradingDate, ValueProvenance,
 };
 
 use super::pagination::{advance_offset, CollectionLimits, PageProgress};
 use super::{
-    aggregate_meta, allocation_error, checked_ids, endpoint_engine, result_meta, verify_cursor,
-    ServiceSource,
+    aggregate_meta, allocation_error, checked_ids, collection_work_limits, endpoint_engine,
+    result_meta, retry_collection, verify_cursor, ServiceSource,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -593,7 +592,13 @@ impl TradeService {
             .begin_context_at(entry, name, &self.config, options)?;
         checked_ids(std::slice::from_ref(id))?;
         query.validate()?;
-        set_limits(&mut context, query, mode, 1)?;
+        set_limits(
+            &mut context,
+            query,
+            mode,
+            1,
+            self.config.extra_attempt_budget(),
+        )?;
         let value = self.one_in_context(&context, id, query, None, mode, project)?;
         context.finish()?;
         Ok(value)
@@ -678,36 +683,12 @@ impl TradeService {
         if mode == ReadMode::Page {
             return project(self.read(context, &engine, None, id, query, date, &metadata, mode)?);
         }
-        let mut pin = self.executor.acquire_pin(&engine, context)?;
-        let result = self
-            .read(
-                context,
-                &engine,
-                Some(pin.handle()?),
-                id,
-                query,
-                date,
-                &metadata,
-                mode,
-            )
-            .and_then(project);
-        match result {
-            Ok(value) => {
-                self.executor.release_pin(context, &mut pin, None)?;
-                Ok(value)
-            }
-            Err(root) => match self.executor.release_pin(context, &mut pin, Some(root)) {
-                Err(error) => Err(error),
-                Ok(()) => Err(Error::new(
-                    ErrorKind::Internal,
-                    "trade pin cleanup lost its failure cause",
-                )),
-            },
-        }
+        self.read_with_restarts(context, &engine, id, query, date, &metadata, mode)
+            .and_then(project)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn many_at<T>(
+    fn many_at<T: Send + 'static>(
         &self,
         entry: Instant,
         name: &'static str,
@@ -732,44 +713,100 @@ impl TradeService {
             return Ok(BatchOutcome::new(Vec::new()));
         }
         checked_ids(ids)?;
-        set_limits(&mut context, query, mode, ids.len())?;
+        set_limits(
+            &mut context,
+            query,
+            mode,
+            ids.len(),
+            self.config.extra_attempt_budget(),
+        )?;
         let date = resolve_date(&context, query.date())?;
         let metadata = self.capture_metadata(&context, ids)?;
-        let engine = &self.engine;
-        let mut pin = self.executor.acquire_pin(engine, &context)?;
-        let result = (|| {
-            let mut items = Vec::new();
-            let mut metas = Vec::new();
-            items.try_reserve(ids.len()).map_err(allocation_error)?;
-            metas.try_reserve(ids.len()).map_err(allocation_error)?;
-            for (index, id) in ids.iter().enumerate() {
-                context.check_boundary(TimeoutPhase::Admission)?;
-                let result = self.read(
-                    &context,
+        let context = Arc::new(context);
+        let service = self.clone();
+        let query = query.clone();
+        let task_metadata = Arc::clone(&metadata);
+        let results = crate::scheduling::map_ordered(
+            &context,
+            self.config.pool_size().min(ids.len()),
+            ids.to_vec(),
+            move |index, id, context| {
+                let read = if mode == ReadMode::Page {
+                    service.read(
+                        context,
+                        &service.engine,
+                        None,
+                        &id,
+                        &query,
+                        date,
+                        &task_metadata,
+                        mode,
+                    )
+                } else {
+                    service.read_with_restarts(
+                        context,
+                        &service.engine,
+                        &id,
+                        &query,
+                        date,
+                        &task_metadata,
+                        mode,
+                    )
+                };
+                read.and_then(|result| {
+                    let meta = result.page.meta().clone();
+                    let item = BatchItem::new(index, id, BatchItemState::Present(project(result)?));
+                    Ok((item, meta))
+                })
+            },
+        )?;
+        let mut items = Vec::new();
+        let mut metas = Vec::new();
+        items.try_reserve(results.len()).map_err(allocation_error)?;
+        metas.try_reserve(results.len()).map_err(allocation_error)?;
+        for (item, meta) in results {
+            items.push(item);
+            metas.push(meta);
+        }
+        let mut meta = aggregate_meta(&context, &metas, Some(metadata.version()))?;
+        if let Some(date) = metas.first().and_then(|meta| meta.source().trading_date()) {
+            if metas
+                .iter()
+                .all(|meta| meta.source().trading_date() == Some(date))
+            {
+                meta = meta.with_trading_date(date);
+            }
+        }
+        context.finish()?;
+        Ok(BatchOutcome::with_meta(items, meta))
+    }
+
+    fn read_with_restarts(
+        &self,
+        context: &OperationContext,
+        engine: &Engine,
+        id: &SecurityId,
+        query: &TradeQuery,
+        date: TradingDate,
+        metadata: &MetadataSnapshot,
+        mode: ReadMode,
+    ) -> Result<ReadResult> {
+        retry_collection(context, None, |attempt_context| {
+            let mut pin = self.executor.acquire_pin(engine, attempt_context)?;
+            let result = pin.handle().and_then(|handle| {
+                self.read(
+                    attempt_context,
                     engine,
-                    Some(pin.handle()?),
+                    Some(handle),
                     id,
                     query,
                     date,
-                    &metadata,
+                    metadata,
                     mode,
-                )?;
-                metas.push(result.page.meta().clone());
-                items.push(BatchItem::new(
-                    index,
-                    id.clone(),
-                    BatchItemState::Present(project(result)?),
-                ));
-            }
-            let data_date = metas
-                .first()
-                .and_then(|meta| meta.source().trading_date())
-                .unwrap_or(date);
-            let meta = aggregate_meta(&context, &metas, Some(metadata.version()))?
-                .with_trading_date(data_date);
-            Ok(BatchOutcome::with_meta(items, meta))
-        })();
-        self.finish_pinned(&context, &mut pin, result)
+                )
+            });
+            self.release_pinned(attempt_context, &mut pin, result)
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -812,6 +849,7 @@ impl TradeService {
         let mut metas = Vec::<ResultMeta>::new();
         let mut price_base = None;
         let mut data_date = date;
+        let retain_rows = mode != ReadMode::Opening || context.raw() != RawPolicy::Omit;
         loop {
             let (offset, count, purpose) = pager.prepare(context)?;
             let request = trade_request(id, query.date(), offset, count)?;
@@ -861,11 +899,18 @@ impl TradeService {
                     )
                 });
             }
+            if wire_rows.iter().any(|row| row.time_minutes >= 1440) {
+                return Err(Error::new(
+                    ErrorKind::Protocol,
+                    "trade minute is outside a day",
+                ));
+            }
             let source = ServiceSource::from_reply(&decoded);
-            let ranges = wire_rows
-                .iter()
-                .map(|row| row.record_range)
-                .collect::<Vec<_>>();
+            let ranges = if context.raw() == RawPolicy::Omit {
+                Vec::new()
+            } else {
+                wire_rows.iter().map(|row| row.record_range).collect()
+            };
             let meta = result_meta(
                 context,
                 &self.config,
@@ -878,27 +923,32 @@ impl TradeService {
             )
             .with_trading_date(data_date);
             let mut ticks = Vec::new();
-            ticks
-                .try_reserve(wire_rows.len())
-                .map_err(allocation_error)?;
-            for row in wire_rows {
-                ticks.push(project_tick(row, meta.source().clone(), id)?);
+            if retain_rows {
+                ticks
+                    .try_reserve(wire_rows.len())
+                    .map_err(allocation_error)?;
+                for row in wire_rows {
+                    ticks.push(project_tick(row, meta.source().clone(), id)?);
+                }
             }
             let found = if mode == ReadMode::Opening {
-                ticks
+                wire_rows
                     .iter()
-                    .find(|tick| tick.kind() == TradeEventKind::OpeningMatch)
-                    .cloned()
+                    .find(|row| row.event_kind == WireKind::OpeningMatch)
+                    .map(|row| project_tick(row, meta.source().clone(), id))
+                    .transpose()?
             } else {
                 None
             };
-            let empty = ticks.is_empty();
-            let done = pager.advance(ticks.len(), page_bytes, found.is_some())?;
+            let empty = wire_rows.is_empty();
+            let done = pager.advance(wire_rows.len(), page_bytes, found.is_some())?;
             let next = pager.offset;
             metas.try_reserve(1).map_err(allocation_error)?;
             metas.push(meta);
-            pages.try_reserve(1).map_err(allocation_error)?;
-            pages.push(ticks);
+            if retain_rows {
+                pages.try_reserve(1).map_err(allocation_error)?;
+                pages.push(ticks);
+            }
             if done {
                 let end = if empty {
                     EndEvidence::EmptyPage
@@ -951,7 +1001,7 @@ impl TradeService {
         super::capture_existing_metadata(context, &self.namespace, ids)
     }
 
-    fn finish_pinned<T>(
+    fn release_pinned<T>(
         &self,
         context: &OperationContext,
         pin: &mut crate::session::PinnedSession,
@@ -960,7 +1010,6 @@ impl TradeService {
         match result {
             Ok(value) => {
                 self.executor.release_pin(context, pin, None)?;
-                context.finish()?;
                 Ok(value)
             }
             Err(root) => match self.executor.release_pin(context, pin, Some(root)) {
@@ -995,30 +1044,26 @@ fn set_limits(
     query: &TradeQuery,
     mode: ReadMode,
     count: usize,
+    extra_attempt_budget: usize,
 ) -> Result<()> {
-    let records = count
-        .checked_mul(if mode == ReadMode::Page {
-            query.count()
-        } else {
-            query.pages().max_records()
-        })
-        .ok_or_else(|| Error::new(ErrorKind::LimitExceeded, "trade batch record cap overflows"))?;
-    let pages = if mode == ReadMode::Page {
-        None
+    let limits = if mode == ReadMode::Page {
+        let records = count.checked_mul(query.count()).ok_or_else(|| {
+            Error::new(ErrorKind::LimitExceeded, "trade batch record cap overflows")
+        })?;
+        WorkLimits {
+            pages: None,
+            records: Some(records),
+            bytes: None,
+        }
     } else {
-        NonZeroUsize::new(
-            count
-                .checked_mul(query.pages().max_pages().saturating_sub(1))
-                .ok_or_else(|| {
-                    Error::new(ErrorKind::LimitExceeded, "trade batch page cap overflows")
-                })?,
+        collection_work_limits(
+            count,
+            query.pages().max_pages(),
+            query.pages().max_records(),
+            extra_attempt_budget,
         )
     };
-    context.set_work_limits(WorkLimits {
-        pages,
-        records: Some(records),
-        bytes: None,
-    })
+    context.set_work_limits(limits)
 }
 fn resolve_date(context: &OperationContext, choice: MarketDateChoice) -> Result<TradingDate> {
     match choice {
@@ -1059,12 +1104,6 @@ fn trade_request(
     .map_err(Error::from_protocol)
 }
 fn project_tick(row: &WireTick, source: SourceStamp, id: &SecurityId) -> Result<TradeTick> {
-    if row.time_minutes >= 1440 {
-        return Err(Error::new(
-            ErrorKind::Protocol,
-            "trade minute is outside a day",
-        ));
-    }
     let hour = (row.time_minutes / 60) as u8;
     let minute = (row.time_minutes % 60) as u8;
     let time = match row.trade_datetime {

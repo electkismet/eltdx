@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eltdx_protocol::commands::quotes::LegacyQuotesRequest;
@@ -15,6 +16,7 @@ use crate::metadata::{
     MarketCandidate, MetadataRecord, PageEvidence, PrecisionMetadata, SnapshotKey,
 };
 use crate::operation::{ChildPurpose, OperationContext, OperationOptions, WorkLimits};
+use crate::scheduling::map_ordered;
 use crate::types::codes::{query_error, validate_scan_pages};
 use crate::types::{
     CodeQuery, CodeScanQuery, Collected, DataPage, Diagnostic, EndEvidence, EnrichmentStatus,
@@ -37,6 +39,33 @@ const SUSPENDED_QUOTE_BATCH_SIZE: usize = 80;
 enum DirectoryValidation {
     Strict,
     Legacy,
+}
+
+#[derive(Default)]
+struct DirectoryProgress {
+    completed: PageProgress,
+    requested: usize,
+}
+
+impl DirectoryProgress {
+    fn before_request(&mut self, limits: CollectionLimits) -> Result<()> {
+        if let Some(maximum) = limits.pages {
+            if self.requested >= maximum {
+                return Err(Error::new(
+                    ErrorKind::LimitExceeded,
+                    "complete collection reached its cap without EOF",
+                )
+                .with_context("resource", "pages")
+                .with_context("limit", maximum.to_string()));
+            }
+        }
+        self.requested = self.requested.checked_add(1).ok_or_else(offset_overflow)?;
+        Ok(())
+    }
+}
+
+fn progress_poisoned<State>(_: std::sync::PoisonError<State>) -> Error {
+    Error::new(ErrorKind::Internal, "directory progress state is poisoned")
 }
 
 fn fetch_directory_reply(
@@ -93,7 +122,7 @@ fn walk_directory(
     page_size: usize,
     limits: CollectionLimits,
     validation: DirectoryValidation,
-    progress: &mut PageProgress,
+    progress: &Mutex<DirectoryProgress>,
     mut fetch: impl FnMut(u32) -> Result<DecodedReply>,
     mut consume: impl FnMut(u32, DecodedReply) -> Result<()>,
 ) -> Result<()> {
@@ -104,14 +133,21 @@ fn walk_directory(
     let mut seen = HashSet::new();
     loop {
         context.check_boundary(TimeoutPhase::Admission)?;
-        progress.before_request(limits)?;
+        progress
+            .lock()
+            .map_err(progress_poisoned)?
+            .before_request(limits)?;
         let decoded = fetch(offset)?;
         let CommandResponse::SecurityList(rows) = &decoded.response else {
             return Err(wrong_response());
         };
         match validation {
             DirectoryValidation::Strict => {
-                progress.accept(rows.len(), page_size, limits)?;
+                progress
+                    .lock()
+                    .map_err(progress_poisoned)?
+                    .completed
+                    .accept(rows.len(), page_size, limits)?;
                 seen.try_reserve(rows.len()).map_err(allocation_error)?;
                 for row in rows {
                     if row.market != protocol_market(market) {
@@ -126,7 +162,11 @@ fn walk_directory(
                     }
                 }
             }
-            DirectoryValidation::Legacy => progress.accept_legacy(rows.len())?,
+            DirectoryValidation::Legacy => progress
+                .lock()
+                .map_err(progress_poisoned)?
+                .completed
+                .accept_legacy(rows.len())?,
         }
         let count = rows.len();
         context.record_work(count, 0)?;
@@ -162,7 +202,7 @@ pub(crate) fn legacy_directory_pages(
             records: None,
         },
         DirectoryValidation::Legacy,
-        &mut PageProgress::default(),
+        &Mutex::new(DirectoryProgress::default()),
         fetch,
         |_, reply| {
             replies.try_reserve(1).map_err(allocation_error)?;
@@ -619,33 +659,51 @@ impl CodeService {
             &self.namespace,
             &requests,
         )?;
+        let service = self.clone();
+        let requested = ids.clone();
+        let shared_context = Arc::new(context.clone());
+        let replies = map_ordered(
+            &shared_context,
+            self.config.pool_size(),
+            requests,
+            move |chunk_index, request, context| {
+                let decoded = super::quotes::fetch_quote_reply(
+                    context,
+                    request,
+                    ChildPurpose::Page,
+                    |request, purpose| {
+                        service.executor.execute_decoded(
+                            &service.engine,
+                            context,
+                            &service.config,
+                            &service.namespace,
+                            request,
+                            purpose,
+                            None,
+                        )
+                    },
+                )?;
+                let CommandResponse::LegacyQuotes(rows) = &decoded.response else {
+                    return Err(wrong_response());
+                };
+                let start = chunk_index * SUSPENDED_QUOTE_BATCH_SIZE;
+                let end = (start + SUSPENDED_QUOTE_BATCH_SIZE).min(requested.len());
+                let order = super::quotes::sparse_occurrence_order(
+                    &requested[start..end],
+                    rows.iter()
+                        .map(|row| identity_from_market(row.market, &row.code)),
+                )?;
+                context.record_work(rows.len(), 0)?;
+                Ok((decoded, order))
+            },
+        )?;
         let mut suspended = Vec::new();
         suspended.try_reserve(ids.len()).map_err(allocation_error)?;
-        for (chunk, request) in ids.chunks(SUSPENDED_QUOTE_BATCH_SIZE).zip(requests) {
-            let decoded = super::quotes::fetch_quote_reply(
-                &context,
-                request,
-                ChildPurpose::Page,
-                |request, purpose| {
-                    self.executor.execute_decoded(
-                        &self.engine,
-                        &context,
-                        &self.config,
-                        &self.namespace,
-                        request,
-                        purpose,
-                        None,
-                    )
-                },
-            )?;
+        for (chunk, (decoded, order)) in ids.chunks(SUSPENDED_QUOTE_BATCH_SIZE).zip(replies) {
+            context.check_boundary(TimeoutPhase::Aggregate)?;
             let CommandResponse::LegacyQuotes(rows) = &decoded.response else {
                 return Err(wrong_response());
             };
-            let order = super::quotes::sparse_occurrence_order(
-                chunk,
-                rows.iter()
-                    .map(|row| identity_from_market(row.market, &row.code)),
-            )?;
             let missing = chunk
                 .iter()
                 .zip(&order)
@@ -658,7 +716,6 @@ impl CodeService {
                     suspended.push(identity_from_market(row.market, &row.code)?);
                 }
             }
-            context.record_work(rows.len(), 0)?;
             let mut meta = result_meta(
                 &context,
                 &self.config,
@@ -818,135 +875,168 @@ impl CodeService {
                 version,
             )?;
         }
-        let mut engine = endpoint_engine(
-            &self.executor,
-            &self.config,
-            &self.engine,
-            query.cursor().and_then(PageCursor::endpoint),
-        )?;
-        let mut bound_host = query
-            .cursor()
-            .and_then(PageCursor::endpoint)
-            .map(str::to_owned);
-        let mut result = ScanResult {
-            catalog_version: version,
-            ..ScanResult::default()
-        };
-        let mut progress = PageProgress::default();
-        let mut first_request = true;
         let limits = CollectionLimits {
             pages: Some(query.pages().max_pages()),
             records: Some(query.pages().max_records()),
         };
-        for &market in markets {
-            let offset = query.cursor().map_or(0, PageCursor::next_offset);
-            let mut candidate = if offset == 0 {
-                Some(MarketCandidate::for_code_scan(
-                    SnapshotKey::hq(&self.namespace, market),
-                    query.pages().max_records(),
-                    query.pages().max_pages(),
-                )?)
-            } else {
-                None
-            };
-            walk_directory(
-                context,
-                market,
-                offset,
-                query.pages().page_size(),
-                limits,
-                DirectoryValidation::Strict,
-                &mut progress,
-                |offset| {
-                    let purpose = if first_request {
-                        first_request = false;
-                        ChildPurpose::Required
-                    } else {
-                        ChildPurpose::Page
-                    };
-                    let decoded = self.fetch_page(
-                        &engine,
-                        context,
-                        market,
-                        offset,
-                        query.pages().page_size(),
-                        purpose,
-                    )?;
-                    let source = ServiceSource::from_reply(&decoded);
-                    if let Some(host) = &bound_host {
-                        if host != &source.host {
-                            return Err(Error::new(
-                                ErrorKind::Connection,
-                                "directory source changed during pagination",
-                            ));
-                        }
-                    } else {
-                        engine = endpoint_engine(
-                            &self.executor,
-                            &self.config,
-                            &self.engine,
-                            Some(&source.host),
-                        )?;
-                        bound_host = Some(source.host.clone());
-                    }
-                    Ok(decoded)
-                },
-                |offset, decoded| {
-                    let source = ServiceSource::from_reply(&decoded);
-                    let CommandResponse::SecurityList(rows) = &decoded.response else {
-                        return Err(wrong_response());
-                    };
-                    result
-                        .items
-                        .try_reserve(rows.len())
-                        .map_err(allocation_error)?;
-                    let mut records = Vec::new();
-                    records.try_reserve(rows.len()).map_err(allocation_error)?;
-                    for row in rows {
-                        let (security, _) = security_row(market, row)?;
-                        if candidate.is_some() {
-                            records.push(MetadataRecord::new(
-                                security.id().clone(),
-                                Some(PrecisionMetadata::new(
-                                    security.decimal(),
-                                    ValueProvenance::SecurityTable,
-                                )?),
-                                None,
-                                None,
-                            ));
-                        }
-                        result.items.push(security);
-                    }
-                    if let Some(candidate) = &mut candidate {
-                        candidate.push_page(
+        let progress = Arc::new(Mutex::new(DirectoryProgress::default()));
+        let worker_progress = Arc::clone(&progress);
+        let query = query.clone();
+        let service = self.clone();
+        let shared_context = Arc::new(context.clone());
+        let batches = map_ordered(
+            &shared_context,
+            self.config.pool_size(),
+            markets.to_vec(),
+            move |market_index, market, context| {
+                let mut engine = endpoint_engine(
+                    &service.executor,
+                    &service.config,
+                    &service.engine,
+                    query.cursor().and_then(PageCursor::endpoint),
+                )?;
+                let mut bound_host = query
+                    .cursor()
+                    .and_then(PageCursor::endpoint)
+                    .map(str::to_owned);
+                let mut result = ScanResult::default();
+                let mut first_request = market_index == 0;
+                let offset = query.cursor().map_or(0, PageCursor::next_offset);
+                let mut candidate = if offset == 0 {
+                    Some(MarketCandidate::for_code_scan(
+                        SnapshotKey::hq(&service.namespace, market),
+                        query.pages().max_records(),
+                        query.pages().max_pages(),
+                    )?)
+                } else {
+                    None
+                };
+                walk_directory(
+                    context,
+                    market,
+                    offset,
+                    query.pages().page_size(),
+                    limits,
+                    DirectoryValidation::Strict,
+                    &worker_progress,
+                    |offset| {
+                        let purpose = if first_request {
+                            first_request = false;
+                            ChildPurpose::Required
+                        } else {
+                            ChildPurpose::Page
+                        };
+                        let decoded = service.fetch_page(
+                            &engine,
+                            context,
+                            market,
                             offset,
-                            records,
-                            if rows.is_empty() {
-                                PageEvidence::TerminalEmpty
-                            } else {
-                                PageEvidence::More
-                            },
+                            query.pages().page_size(),
+                            purpose,
                         )?;
-                    }
-                    result.metas.try_reserve(1).map_err(allocation_error)?;
-                    result.metas.push(result_meta(
-                        context,
-                        &self.config,
-                        None,
-                        &source,
-                        Some(decoded.payload.clone()),
-                        decoded.wire.as_ref().map(|wire| wire.raw.clone()),
-                        &rows.iter().map(|row| row.record_range).collect::<Vec<_>>(),
-                        "codes.scan",
-                    ));
-                    Ok(())
-                },
-            )?;
-            if let Some(candidate) = candidate {
-                result.candidates.push(candidate);
-            }
+                        let source = ServiceSource::from_reply(&decoded);
+                        if let Some(host) = &bound_host {
+                            if host != &source.host {
+                                return Err(Error::new(
+                                    ErrorKind::Connection,
+                                    "directory source changed during pagination",
+                                ));
+                            }
+                        } else {
+                            engine = endpoint_engine(
+                                &service.executor,
+                                &service.config,
+                                &service.engine,
+                                Some(&source.host),
+                            )?;
+                            bound_host = Some(source.host.clone());
+                        }
+                        Ok(decoded)
+                    },
+                    |offset, decoded| {
+                        let source = ServiceSource::from_reply(&decoded);
+                        let CommandResponse::SecurityList(rows) = &decoded.response else {
+                            return Err(wrong_response());
+                        };
+                        result
+                            .items
+                            .try_reserve(rows.len())
+                            .map_err(allocation_error)?;
+                        let mut records = Vec::new();
+                        records.try_reserve(rows.len()).map_err(allocation_error)?;
+                        for row in rows {
+                            let (security, _) = security_row(market, row)?;
+                            if candidate.is_some() {
+                                records.push(MetadataRecord::new(
+                                    security.id().clone(),
+                                    Some(PrecisionMetadata::new(
+                                        security.decimal(),
+                                        ValueProvenance::SecurityTable,
+                                    )?),
+                                    None,
+                                    None,
+                                ));
+                            }
+                            result.items.push(security);
+                        }
+                        if let Some(candidate) = &mut candidate {
+                            candidate.push_page(
+                                offset,
+                                records,
+                                if rows.is_empty() {
+                                    PageEvidence::TerminalEmpty
+                                } else {
+                                    PageEvidence::More
+                                },
+                            )?;
+                        }
+                        result.metas.try_reserve(1).map_err(allocation_error)?;
+                        result.metas.push(result_meta(
+                            context,
+                            &service.config,
+                            None,
+                            &source,
+                            Some(decoded.payload.clone()),
+                            decoded.wire.as_ref().map(|wire| wire.raw.clone()),
+                            &rows.iter().map(|row| row.record_range).collect::<Vec<_>>(),
+                            "codes.scan",
+                        ));
+                        Ok(())
+                    },
+                )?;
+                if let Some(candidate) = candidate {
+                    result.candidates.push(candidate);
+                }
+                Ok(result)
+            },
+        )?;
+        let mut result = ScanResult {
+            catalog_version: version,
+            ..ScanResult::default()
+        };
+        for batch in batches {
+            context.check_boundary(TimeoutPhase::Aggregate)?;
+            result
+                .items
+                .try_reserve(batch.items.len())
+                .map_err(allocation_error)?;
+            result.items.extend(batch.items);
+            result
+                .metas
+                .try_reserve(batch.metas.len())
+                .map_err(allocation_error)?;
+            result.metas.extend(batch.metas);
+            result
+                .candidates
+                .try_reserve(batch.candidates.len())
+                .map_err(allocation_error)?;
+            result.candidates.extend(batch.candidates);
         }
-        result.pages = progress.pages();
+        result.pages = progress
+            .lock()
+            .map_err(progress_poisoned)?
+            .completed
+            .pages();
         Ok(result)
     }
 

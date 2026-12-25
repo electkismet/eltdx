@@ -1,5 +1,7 @@
 # Rust SDK 使用与行为指南
 
+批量任务、连接池与 F10 并发上限的当前行为和示例见 [并发与速度配置](../concurrency.md)。
+
 当前候选为 [v3.4.0-beta.1 双端测试版](../releases/v3.4.0-beta.1.md)。架构与完整签名分别见[架构](architecture.md)、[公共 API](public-api.md)及[分域规格](extension-api-spec.md)。
 
 ## 两种语言独立消费
@@ -55,6 +57,24 @@ cargo run -p eltdx --example financial_download --features offline -- IP:PORT gp
 `TdxClient::clone()` 共享 owner、缓存和关闭状态。service、pin、subscription 关联该 owner；关闭任意 clone 会影响全部关联句柄。Rust 关闭成功后永久拒绝新工作，需用新 builder 创建独立会话。pin 不可作为普通 clone 复制，独占期间不能让另一个路径读取同一推送流。显式 close 返回清理结果；Drop 仅是兜底。
 
 业务失败和清理失败须分别保留：先保存业务 Result，再执行 close，再决定主错误。`CancelUnconfirmed` 的 source 保留取消/超时根因，`cleanup_failure()` 保存清理失败；不能把它记录成“已释放全部资源”。`CloseTimeout` 后可以重试确认清理，不能复用已封闭 owner 继续查询。共享 HQ/F10 client 的 F10 句柄遵从共同 owner；单独 `F10Client::builder()` 则拥有独立会话。
+
+## 服务器数量和连接数量
+
+`.server_count(n)`、`.connections_per_server(n)` 和 `.pool_size(n)` 可配置符合容量约束的正整数。传入至少三个候选地址时，`.server_count(3).connections_per_server(5)` 建立容量为 15 的布局，正常分配为每台 5 条。只配置 `.server_count(3).pool_size(7)` 时，正常分配为 3、2、2。总数和每台数量同时显式给定时必须一致。
+
+`.runtime_workers(n)` 控制网络运行时线程数，`.connect_concurrency(n)` 和 `.connect_concurrency_per_host(n)` 控制初始建连并发。`.max_connections_per_host(n)` 限制每个池的单台连接数，故障切换时也不会突破。`.max_connections(n)` 为同一 owner 下多个 HQ 池的共享物理上限。默认 SDK 和 HTTP 普通池容量为 1，MCP 缓存客户端为 4，F10 独立默认 4。
+
+`build()` 保持惰性构造，`connect()` 通过心跳确认可用连接，其他连接随业务需要启动。`config()` 读取解析后的普通池参数，`connected_hosts()` 读取普通池最近一次诊断快照中就绪的连接地址，同一服务器可出现多次，快照更新可能稍有延迟。多台布局、专用候选表、固定来源与故障切换的完整规则和 HTTP/MCP 参数见 [并发与速度配置](../concurrency.md#custom-connection-layout)。
+
+## 批量调度与 Python 兼容
+
+Rust 的成交、普通及退市 K 线、分时和日资金流 `*_many` 已按池容量动态调度，行情、财务、除权和目录接口并发执行独立分片或市场扫描。每次公开批量调用共享操作预算和截止时间。
+
+Python 内置接口已通过内部 `sdk_batch` 接入 Rust 兼容服务，覆盖成交全部列表、普通及退市 K 线列表、三类分时列表、代码表与停牌扫描、除权分片、财务恢复及日资金流列表主查询。API、传输、方法或执行器覆盖会在调用时进入 Python 兼容路径，Python 每次请求超时保持原样。日资金流空数据恢复保留原动态 `transport_factory`，每票最多 3 次，整批最多 `min(n, 8) * 3` 次。入口范围和配置见 [并发与速度配置](../concurrency.md)。
+
+F10 并发独立配置，默认 4，Rust 使用 `F10Client::builder().with_max_concurrency(...)`。客户端复用工作线程、运行时及 HTTP/HTTPS 连接，总连接数有界，按 origin、显式代理、TLS 和解析策略隔离。完整读取并接受响应后才复用，逐响应保留 raw 证据。失效、损坏、超时和取消会淘汰连接，已发送的 POST 失败不自动重发。idle 默认 30 秒后释放，可用 `with_pool_idle_timeout(...)` 调整，`close()` 与最终 Drop 清理连接和线程。
+
+Python F10 已使用有界 HTTP/HTTPS 连接池，完整响应读完才回池，POST 发送后失败直接报错。`F10Client.close()` 为终态关闭，`TdxClient.close()` 会清理其 F10 客户端，重新使用需新建实例。连接策略见 [F10 文档](../F10_7615.md#f10-connection-policy)。
 
 ## 操作预算与错误
 

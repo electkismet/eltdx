@@ -1,5 +1,68 @@
 //! Source rotation shared by strict and legacy money-flow recovery. Connection
 //! ownership and error policy belong to the caller's existing transport domain.
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard};
+
+use crate::error::{Error, ErrorKind};
+
+pub(crate) struct ProbeState {
+    pub(crate) maximum: usize,
+    counters: Mutex<ProbeCounters>,
+}
+
+#[derive(Default)]
+struct ProbeCounters {
+    cursor: usize,
+    reserved: usize,
+    scopes: HashMap<usize, usize>,
+}
+
+impl ProbeState {
+    pub(crate) fn new(maximum: usize) -> Self {
+        Self {
+            maximum,
+            counters: Mutex::new(ProbeCounters::default()),
+        }
+    }
+
+    pub(crate) fn order(&self, total: usize) -> crate::Result<ProbeOrder> {
+        if total == 0 {
+            return Ok(ProbeOrder::new(0, 0, 0));
+        }
+        let mut counters = self.lock()?;
+        let start = counters.cursor % total;
+        counters.cursor = counters
+            .cursor
+            .checked_add(1)
+            .ok_or_else(|| Error::new(ErrorKind::LimitExceeded, "probe cursor overflows"))?;
+        Ok(ProbeOrder::new(total, start, total))
+    }
+
+    pub(crate) fn take(&self, scope: usize) -> crate::Result<bool> {
+        let mut counters = self.lock()?;
+        if counters.reserved >= self.maximum
+            || counters.scopes.get(&scope).copied().unwrap_or(0) >= 3
+        {
+            return Ok(false);
+        }
+        counters.scopes.try_reserve(1).map_err(|error| {
+            Error::new(
+                ErrorKind::LimitExceeded,
+                "unable to reserve money-flow probe scopes",
+            )
+            .with_source(error)
+        })?;
+        counters.reserved += 1;
+        *counters.scopes.entry(scope).or_default() += 1;
+        Ok(true)
+    }
+
+    fn lock(&self) -> crate::Result<MutexGuard<'_, ProbeCounters>> {
+        self.counters
+            .lock()
+            .map_err(|_| Error::new(ErrorKind::Internal, "money-flow probe state is poisoned"))
+    }
+}
 
 pub(crate) struct ProbeOrder {
     total: usize,
@@ -78,6 +141,7 @@ pub fn legacy_money_flow_recover<S: LegacyMoneyFlowSources>(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -164,5 +228,40 @@ mod tests {
             [1, 0]
         );
         assert!(ProbeOrder::new(0, 10, 3).next().is_none());
+    }
+
+    #[test]
+    fn concurrent_reservations_preserve_code_and_batch_caps() {
+        for duplicate in [false, true] {
+            let state = ProbeState::new(24);
+            std::thread::scope(|threads| {
+                let mut workers = Vec::new();
+                for index in 0..16 {
+                    let state = &state;
+                    workers.push(threads.spawn(move || {
+                        let scope = if duplicate { 0 } else { index };
+                        (0..4).filter(|_| state.take(scope).unwrap()).count()
+                    }));
+                }
+                let reserved = workers
+                    .into_iter()
+                    .map(|worker| worker.join().unwrap())
+                    .sum::<usize>();
+                assert_eq!(reserved, if duplicate { 3 } else { 24 });
+            });
+            let counters = state.lock().unwrap();
+            assert!(counters.scopes.values().all(|count| *count <= 3));
+            assert_eq!(counters.reserved, if duplicate { 3 } else { 24 });
+        }
+    }
+
+    #[test]
+    fn shared_rotation_advances_only_for_nonempty_catalogs() {
+        let state = ProbeState::new(3);
+        assert!(state.order(0).unwrap().next().is_none());
+        assert_eq!(state.order(3).unwrap().collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!(state.order(3).unwrap().collect::<Vec<_>>(), [1, 2, 0]);
+        assert!(state.order(0).unwrap().next().is_none());
+        assert_eq!(state.order(3).unwrap().collect::<Vec<_>>(), [2, 0, 1]);
     }
 }

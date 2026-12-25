@@ -17,7 +17,7 @@ from eltdx.protocol.commands import command_code
 from eltdx.protocol.unit import NON_OHLC_PERIOD_ALIASES, normalize_code
 from eltdx.transport.native import native_module
 
-from .base import ApiBase
+from .base import ApiBase, _native_batch_methods
 
 
 class BarApi(ApiBase):
@@ -68,6 +68,28 @@ class BarApi(ApiBase):
         if not isinstance(code, str):
             codes = _normalize_codes(code)
             workers = _batch_workers(self._transport, len(codes), batch_size)
+            if (
+                self._can_native_batch(BarApi, _NATIVE_BAR_BATCH_METHODS, ThreadPoolExecutor)
+                and type(all_pages) is bool
+                and _native_batch_arguments(
+                    period, page_size if all_pages else count, adjust, anchor_date, kind
+                )
+                and _native_bar_arguments(
+                    start, include_raw, max_pages if all_pages else None, bar_time
+                )
+            ):
+                results = self._transport._sdk_batch(
+                    "bars", command_code("klines"),
+                    [dict(code=item, period=period, start=start,
+                          count=page_size if all_pages else count, adjust=adjust,
+                          anchor_date=anchor_date, kind=_resolve_kline_kind(item, kind),
+                          include_raw=include_raw) for item in codes],
+                    workers=workers, collect=all_pages,
+                    max_pages=_native_page_limit(max_pages) if all_pages else None,
+                    bar_time=bar_time,
+                )
+                return dict(zip(codes, results))
+
             def query(item: str):
                 return self.get(
                     item,
@@ -84,7 +106,7 @@ class BarApi(ApiBase):
                     bar_time=bar_time,
                 )
 
-            with ThreadPoolExecutor(max_workers=workers) as executor:
+            with self._batch_executor(workers, ThreadPoolExecutor) as executor:
                 return native_module().map_batches(executor, codes, query, workers)
 
         if self._native_services and type(all_pages) is bool and _native_bar_arguments(
@@ -182,6 +204,21 @@ class BarApi(ApiBase):
             )
             return replace(page, bars=tuple(aligned))
         return page
+
+
+_NATIVE_BAR_BATCH_METHODS = _native_batch_methods(BarApi)
+
+
+def _native_batch_arguments(period, count, adjust, anchor_date, kind):
+    from datetime import date, datetime
+
+    return (
+        type(period) is str
+        and type(count) in (int, bool)
+        and type(adjust) in (type(None), str)
+        and type(anchor_date) in (type(None), str, int, bool, date, datetime)
+        and type(kind) in (type(None), str)
+    )
 
 
 def _validate_page_size(value: int) -> None:

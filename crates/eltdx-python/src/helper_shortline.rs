@@ -184,19 +184,45 @@ pub fn helper_shortline_get(
     kwargs.set_item("previous", context.getattr("previous_trade_date")?)?;
     let resource_date =
         hook(&scope, "_validate_stats_resource_dates")?.call((&stats,), Some(&kwargs))?;
-    let quote_map = hook(&scope, "_by_full_code")?.call1((service
-        .getattr("_client")?
-        .getattr("helpers")?
-        .call_method1("full_quotes", (&codes,))?,))?;
-    let security_map =
-        hook(&scope, "_security_map")?.call1((service.getattr("_client")?, &codes))?;
+    let client = service.getattr("_client")?;
+    let jobs = PyList::empty(py);
+    jobs.append((
+        client.getattr("helpers")?.getattr("full_quotes")?,
+        (&codes,),
+        PyDict::new(py),
+    ))?;
+    jobs.append((
+        hook(&scope, "_security_map")?,
+        (&client, &codes),
+        PyDict::new(py),
+    ))?;
     let kwargs = PyDict::new(py);
     kwargs.set_item("before", context.getattr("target_trade_date")?)?;
-    let bars_map = hook(&scope, "_recent_daily_bars_map")?
-        .call((service.getattr("_client")?, &codes), Some(&kwargs))?;
-    let finance_map = hook(&scope, "_finance_map")?.call1((service.getattr("_client")?, &codes))?;
-    let rush_map =
-        hook(&scope, "_opening_rush_map")?.call1((service.getattr("_client")?, &codes))?;
+    jobs.append((
+        hook(&scope, "_recent_daily_bars_map")?,
+        (&client, &codes),
+        kwargs,
+    ))?;
+    jobs.append((
+        hook(&scope, "_finance_map")?,
+        (&client, &codes),
+        PyDict::new(py),
+    ))?;
+    jobs.append((
+        hook(&scope, "_opening_rush_map")?,
+        (&client, &codes),
+        PyDict::new(py),
+    ))?;
+    let responses = crate::batch::call_results(py, &client, &jobs, false)?;
+    let responses = py
+        .import("builtins")?
+        .getattr("list")?
+        .call1((responses,))?;
+    let quote_map = hook(&scope, "_by_full_code")?.call1((responses.get_item(0)?,))?;
+    let security_map = responses.get_item(1)?;
+    let bars_map = responses.get_item(2)?;
+    let finance_map = responses.get_item(3)?;
+    let rush_map = responses.get_item(4)?;
     let rows = PyList::empty(py);
     for code in codes.try_iter()? {
         py.check_signals()?;
@@ -248,10 +274,17 @@ pub fn helper_shortline_security(
         .getattr("sorted")?
         .call1((markets,))?;
     let result = PyDict::new(py);
+    let jobs = PyList::empty(py);
     for market in markets.try_iter()? {
+        jobs.append((
+            client.getattr("codes")?.getattr("all")?,
+            (market?,),
+            PyDict::new(py),
+        ))?;
+    }
+    for page in crate::batch::call_results(py, &client, &jobs, false)?.try_iter()? {
         py.check_signals()?;
-        let page = client.getattr("codes")?.call_method1("all", (market?,))?;
-        for item in page.try_iter()? {
+        for item in page?.try_iter()? {
             let item = item?;
             let code = get(&item, "full_code")?;
             if codes.contains(&code)? {
@@ -274,17 +307,15 @@ pub fn helper_shortline_finance(
         return Ok(result.into_any().unbind());
     }
     let indices = (0..codes.len()?).collect::<Vec<_>>();
+    let jobs = PyList::empty(py);
     for chunk in eltdx::__python_compat::full_quote_chunks(&indices) {
         py.check_signals()?;
         let start = chunk[0] as isize;
-        let page = match codes
-            .get_item(PySlice::new(py, start, start + chunk.len() as isize, 1))
-            .and_then(|part| getter.call1((part,)))
-        {
-            Ok(page) => page,
-            Err(error) if error.is_instance_of::<PyException>(py) => continue,
-            Err(error) => return Err(error),
-        };
+        let part = codes.get_item(PySlice::new(py, start, start + chunk.len() as isize, 1))?;
+        jobs.append((getter.clone(), (part,), PyDict::new(py)))?;
+    }
+    for page in crate::batch::call_results(py, &client, &jobs, true)?.try_iter()? {
+        let page = page?;
         let raw = get(&page, "records")?;
         if !raw.is_truthy()? {
             continue;
@@ -317,14 +348,24 @@ pub fn helper_shortline_bars(
     kwargs.set_item("start", 0)?;
     kwargs.set_item("count", 6)?;
     kwargs.set_item("adjust", "none")?;
+    let requested = PyList::empty(py);
+    let jobs = PyList::empty(py);
     for code in codes.try_iter()? {
-        py.check_signals()?;
         let code = code?;
-        let page = match getter.call((&code,), Some(&kwargs)) {
-            Ok(page) => page,
-            Err(error) if error.is_instance_of::<PyException>(py) => continue,
-            Err(error) => return Err(error),
-        };
+        requested.append(&code)?;
+        jobs.append((getter.clone(), (code,), &kwargs))?;
+    }
+    let responses = crate::batch::call_results(py, &client, &jobs, true)?;
+    for pair in py
+        .import("builtins")?
+        .getattr("zip")?
+        .call1((requested, responses))?
+        .try_iter()?
+    {
+        py.check_signals()?;
+        let pair = pair?;
+        let code = pair.get_item(0)?;
+        let page = pair.get_item(1)?;
         let values = records(&page, "bars")?;
         let values = if before.is_none() {
             values

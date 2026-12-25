@@ -178,35 +178,50 @@ impl HelperService {
             self.namespace.clone(),
         );
         let recent_query = KlineQuery::new().with_count(6)?;
-        for id in ids {
-            context.check_boundary(TimeoutPhase::Admission)?;
-            if bars.contains_key(id) {
-                continue;
-            }
-            let source = match kline.page_with_parent_context(context, id, &recent_query, None) {
-                Ok(series) => {
-                    let status = if series.bars().items().is_empty() {
-                        EnrichmentStatus::Unavailable
-                    } else {
-                        EnrichmentStatus::Succeeded
-                    };
-                    Supplement {
-                        value: Some(series),
-                        status,
-                        diagnostic: state("hq.klines", "shortline.recent_bars", status, None),
+        let mut seen = HashSet::new();
+        let targets = ids
+            .iter()
+            .filter(|id| seen.insert((*id).clone()))
+            .cloned()
+            .collect();
+        let sources = crate::scheduling::map_ordered(
+            &std::sync::Arc::new(context.clone()),
+            self.config.pool_size(),
+            targets,
+            move |_, id: SecurityId, context| {
+                let source = match kline.page_with_parent_context(context, &id, &recent_query, None)
+                {
+                    Ok(series) => {
+                        let status = if series.bars().items().is_empty() {
+                            EnrichmentStatus::Unavailable
+                        } else {
+                            EnrichmentStatus::Succeeded
+                        };
+                        Supplement {
+                            value: Some(series),
+                            status,
+                            diagnostic: state("hq.klines", "shortline.recent_bars", status, None),
+                        }
                     }
-                }
-                Err(error) => {
-                    optional_failure(context, &error)?;
-                    Supplement {
-                        value: None,
-                        status: EnrichmentStatus::Failed,
-                        diagnostic: failed_diagnostic("hq.klines", "shortline.recent_bars", &error),
+                    Err(error) => {
+                        optional_failure(context, &error)?;
+                        Supplement {
+                            value: None,
+                            status: EnrichmentStatus::Failed,
+                            diagnostic: failed_diagnostic(
+                                "hq.klines",
+                                "shortline.recent_bars",
+                                &error,
+                            ),
+                        }
                     }
-                }
-            };
+                };
+                Ok((id, source))
+            },
+        )?;
+        for (id, source) in sources {
             bar_order.push(id.clone());
-            bars.insert(id.clone(), source);
+            bars.insert(id, source);
         }
         let rush = self.opening_rush_in_context(context, ids)?;
         metas

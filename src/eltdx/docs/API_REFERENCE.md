@@ -60,6 +60,7 @@ TdxClient(heartbeat_interval=None)
 | `server_count` | `1` | 使用的服务器数量 |
 | `connections_per_server` | `1` | 每台选中服务器的 TCP 连接数；未显式设置 `pool_size` 时据此计算总数 |
 | `pool_size` | `1` | TCP/Slot 总数；显式设置后可启用并发请求 |
+| `f10_max_concurrency` | `4` | F10 HTTP 请求并发上限，与行情连接池独立 |
 | `runtime_workers` | `None` | 自动取 `min(pool_size, 系统允许的逻辑处理器数)`；可手动指定1到 `pool_size` |
 | `max_connections_per_host` | `None` | 自动按分布计算每台服务器的活动连接硬上限 |
 | `connect_concurrency` | `1` | 全局同时建连和握手数量；需要并发时显式设置 |

@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::sync::{Arc, Mutex};
 
 use eltdx::types::{
     AdjustMode, AuctionQuery, CodeQuery, HqMarket, KlinePeriod, KlineQuery, MarketDateChoice,
@@ -13,53 +13,86 @@ use eltdx::{
 use serde_json::{json, Map, Value};
 
 use super::ToolResult;
+use crate::connection_args::ConnectionArgs;
 
-#[derive(Default)]
 pub(super) struct Clients {
-    entries: VecDeque<(Option<String>, TdxClient)>,
+    entries: Mutex<VecDeque<(Option<String>, Arc<TdxClient>)>>,
+    connections: ConnectionArgs,
+    candidates: Option<String>,
+}
+
+impl Default for Clients {
+    fn default() -> Self {
+        Self {
+            entries: Mutex::new(VecDeque::new()),
+            connections: ConnectionArgs::default(),
+            candidates: None,
+        }
+    }
 }
 
 impl Clients {
-    fn client(&mut self, host: Option<&str>) -> Result<&TdxClient, Box<dyn std::error::Error>> {
-        let host = host.map(str::trim);
-        if let Some(index) = self
+    pub(super) fn new(
+        connections: ConnectionArgs,
+        candidates: Option<String>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut builder = connections.apply(TdxClient::builder(), Some(4));
+        if let Some(candidates) = candidates.as_deref() {
+            let endpoints = crate::connection_args::endpoints(candidates)
+                .map_err(|error| -> Box<dyn std::error::Error> { error })?;
+            builder = builder
+                .endpoints(endpoints.clone())
+                .auction_endpoints(endpoints.clone())
+                .money_flow_endpoints(endpoints);
+        }
+        builder.build()?.close()?;
+        Ok(Self {
+            entries: Mutex::new(VecDeque::new()),
+            connections,
+            candidates,
+        })
+    }
+
+    fn client(&self, host: Option<&str>) -> Result<Arc<TdxClient>, Box<dyn std::error::Error>> {
+        let host = host.map(str::trim).or(self.candidates.as_deref());
+        let mut entries = self
             .entries
-            .iter()
-            .position(|(key, _)| key.as_deref() == host)
-        {
-            if let Some(entry) = self.entries.remove(index) {
-                self.entries.push_front(entry);
+            .lock()
+            .map_err(|_| "MCP client cache unavailable")?;
+        if let Some(index) = entries.iter().position(|(key, _)| key.as_deref() == host) {
+            if let Some(entry) = entries.remove(index) {
+                entries.push_front(entry);
             }
         } else {
-            let mut builder = TdxClient::builder().pool_size(4);
+            let mut builder = self.connections.apply(TdxClient::builder(), Some(4));
             if let Some(host) = host {
-                let endpoints = endpoints(host)?;
+                let endpoints = crate::connection_args::endpoints(host)
+                    .map_err(|error| -> Box<dyn std::error::Error> { error })?;
                 builder = builder
                     .endpoints(endpoints.clone())
                     .auction_endpoints(endpoints.clone())
                     .money_flow_endpoints(endpoints);
             }
-            let client = builder.build()?;
-            if self.entries.len() == 16 {
-                if let Some((_, evicted)) = self.entries.pop_back() {
-                    evicted.close()?;
-                }
+            if entries.len() == 16 {
+                let index = entries
+                    .iter()
+                    .rposition(|(_, client)| Arc::strong_count(client) == 1)
+                    .ok_or("all 16 eltdx MCP market-data clients are currently in use")?;
+                entries[index].1.close()?;
+                entries.remove(index);
             }
-            self.entries.push_front((host.map(str::to_owned), client));
+            let client = Arc::new(builder.build()?);
+            entries.push_front((host.map(str::to_owned), client));
         }
-        self.entries
+        entries
             .front()
-            .map(|(_, client)| client)
+            .map(|(_, client)| Arc::clone(client))
             .ok_or_else(|| "Client unavailable".into())
     }
 
-    pub(super) fn call(
-        &mut self,
-        name: &str,
-        args: &Value,
-        options: &OperationOptions,
-    ) -> ToolResult {
+    pub(super) fn call(&self, name: &str, args: &Value, options: &OperationOptions) -> ToolResult {
         let client = self.client(args["host"].as_str())?;
+        let client = client.as_ref();
         match name {
             "codes" => {
                 let market = match args["market"].as_str().unwrap_or("sh") {
@@ -396,38 +429,99 @@ impl Clients {
             _ => Err("Unknown HQ tool".into()),
         }
     }
+
+    pub(super) fn close(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let mut entries = self
+            .entries
+            .lock()
+            .map_err(|_| "MCP client cache unavailable")?;
+        if entries
+            .iter()
+            .any(|(_, client)| Arc::strong_count(client) > 1)
+        {
+            return Err("MCP clients still have active calls".into());
+        }
+        let mut failures = Vec::new();
+        entries.retain(|(_, client)| match client.close() {
+            Ok(()) => false,
+            Err(error) => {
+                failures.push(error.to_string());
+                true
+            }
+        });
+        if !failures.is_empty() {
+            return Err(format!("MCP client cleanup failed: {}", failures.join("; ")).into());
+        }
+        Ok(())
+    }
 }
 
 impl Drop for Clients {
     fn drop(&mut self) {
-        for (_, client) in self.entries.drain(..) {
-            if let Err(error) = client.close() {
-                eprintln!("MCP client cleanup failed: {error}");
-            }
+        if let Err(error) = self.close() {
+            eprintln!("{error}");
         }
     }
 }
 
-fn endpoints(host: &str) -> Result<Vec<SocketAddr>, Box<dyn std::error::Error>> {
-    if let Ok(endpoint) = host.parse::<SocketAddr>() {
-        return Ok(vec![endpoint]);
-    }
-    if let Ok(ip) = host
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .parse::<IpAddr>()
+#[cfg(test)]
+mod client_tests {
+    use super::*;
+
+    #[test]
+    fn cache_reuses_pool_four_and_preserves_active_leases() -> Result<(), Box<dyn std::error::Error>>
     {
-        return Ok(vec![SocketAddr::new(ip, 7709)]);
+        let clients = Clients::default();
+        let first = clients.client(Some("127.0.0.1:9"))?;
+        let second = clients.client(Some("127.0.0.1:9"))?;
+        assert_eq!(first.config().pool_size(), 4);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(clients.close().is_err());
+        drop(first);
+        drop(second);
+        clients.close()?;
+        Ok(())
     }
-    let endpoints: Vec<_> = if host.contains(':') {
-        host.to_socket_addrs()?.collect()
-    } else {
-        (host, 7709).to_socket_addrs()?.collect()
-    };
-    if endpoints.is_empty() || endpoints.iter().any(|address| address.port() == 0) {
-        return Err("host must resolve to a valid endpoint".into());
+
+    #[test]
+    fn cached_clients_preserve_custom_layout_and_host_overrides(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let clients = Clients::new(
+            ConnectionArgs {
+                server_count: 2,
+                connections_per_server: Some(5),
+                runtime_workers: Some(3),
+                connect_concurrency: Some(4),
+                connect_concurrency_per_host: Some(2),
+                ..ConnectionArgs::default()
+            },
+            Some("127.0.0.1:7709,127.0.0.2:7709".to_owned()),
+        )?;
+        let default = clients.client(None)?;
+        let reused = clients.client(None)?;
+        assert!(Arc::ptr_eq(&default, &reused));
+        assert_eq!(default.config().server_count(), 2);
+        assert_eq!(default.config().pool_size(), 10);
+        assert_eq!(default.config().runtime_workers(), 3);
+        assert_eq!(default.config().connect_concurrency(), 4);
+        assert_eq!(default.config().connect_concurrency_per_host(), 2);
+        let override_client = clients.client(Some("127.0.0.3:7709"))?;
+        assert_eq!(override_client.config().server_count(), 1);
+        assert_eq!(override_client.config().pool_size(), 5);
+        assert_eq!(
+            override_client.config().auction_endpoints(),
+            override_client.config().endpoints()
+        );
+        assert_eq!(
+            override_client.config().money_flow_endpoints(),
+            override_client.config().endpoints()
+        );
+        drop(default);
+        drop(reused);
+        drop(override_client);
+        clients.close()?;
+        Ok(())
     }
-    Ok(endpoints)
 }
 
 fn serialize<T: serde::Serialize + ?Sized>(value: &T) -> ToolResult {

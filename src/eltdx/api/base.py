@@ -8,11 +8,33 @@ from typing import Any
 from eltdx.protocol.commands import command_code
 from eltdx.transport import PooledSocketTransport, SocketTransport, Transport
 
+from ._scheduling import _DEFAULT_EXECUTOR, batch_executor, register_domain_close
+
 
 _NATIVE_EXECUTE = {
     SocketTransport: SocketTransport.execute,
     PooledSocketTransport: PooledSocketTransport.execute,
 }
+_NATIVE_BATCH_TRANSPORT_METHODS = {
+    transport_type: {
+        name: getattr(transport_type, name)
+        for name in (
+            "execute", "_sdk_batch", "sdk_bars", "sdk_minutes", "sdk_trades",
+            "sdk_trade_read", "sdk_trade_batch", "sdk_corporate",
+            "sdk_money_flow", "sdk_security_pages", "sdk_quotes",
+            "sdk_suspended",
+        )
+    }
+    for transport_type in _NATIVE_EXECUTE
+}
+
+
+def _native_batch_methods(api_type):
+    return {
+        name: getattr(api_type, name)
+        for name in dir(api_type)
+        if not name.startswith("__") and callable(getattr(api_type, name))
+    }
 
 
 def _weak_callback(callback: Any) -> Any:
@@ -58,6 +80,9 @@ class ApiBase:
         self._price_resolver = _weak_callback(price_resolver)
         self._metadata_sink = _weak_callback(metadata_sink)
         self._native_services = native_services
+        closer = getattr(self, "_close", None)
+        if closer is not None:
+            register_domain_close(transport, closer)
 
     @property
     def _native_services(self) -> bool:
@@ -75,6 +100,26 @@ class ApiBase:
 
     def _execute(self, command_name: str, **payload: Any) -> Any:
         return self._transport.execute(command_code(command_name), payload)
+
+    def _batch_executor(self, workers, factory, *, capacity=None, channel="default"):
+        return batch_executor(self._transport, workers, factory, capacity=capacity, channel=channel)
+
+    def _can_native_batch(self, api_type, methods, factory=None, *, transport=None):
+        if type(self) is not api_type or not self._native_services:
+            return False
+        if factory is not None and factory is not _DEFAULT_EXECUTOR:
+            return False
+        if any(
+            getattr(getattr(self, name), "__func__", getattr(self, name)) is not original
+            for name, original in methods.items()
+        ):
+            return False
+        selected = self._transport if transport is None else transport
+        originals = _NATIVE_BATCH_TRANSPORT_METHODS.get(type(selected))
+        return originals is not None and all(
+            getattr(getattr(selected, name), "__func__", None) is original
+            for name, original in originals.items()
+        )
 
     def _execute_priced(self, command_name: str, *, price_codes=None, **payload: Any) -> Any:
         # 只在本次调用开始时解析一次：回调缺失（未提供或已随 client 回收）

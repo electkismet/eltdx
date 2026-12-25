@@ -99,6 +99,7 @@ pub struct ClientConfig { /* 校验后的不可变配置；字段私有 */ }
 impl TdxClient {
     pub fn builder() -> ClientBuilder;
     pub fn config(&self) -> &ClientConfig;
+    pub fn connected_hosts(&self) -> Result<Vec<SocketAddr>>;
     pub fn connect(&self, options: &OperationOptions) -> Result<()>;
     pub fn close(&self) -> Result<()>;
 
@@ -122,6 +123,12 @@ impl TdxClient {
 
 impl ClientBuilder {
     pub fn pool_size(self, count: usize) -> Self;
+    pub fn server_count(self, count: usize) -> Self;
+    pub fn connections_per_server(self, count: usize) -> Self;
+    pub fn runtime_workers(self, count: usize) -> Self;
+    pub fn max_connections_per_host(self, count: usize) -> Self;
+    pub fn connect_concurrency(self, count: usize) -> Self;
+    pub fn connect_concurrency_per_host(self, count: usize) -> Self;
     pub fn request_timeout(self, timeout: Duration) -> Self;
     pub fn close_timeout(self, timeout: Duration) -> Self;
     pub fn cleanup_timeout(self, timeout: Duration) -> Self;
@@ -137,6 +144,12 @@ impl ClientBuilder {
 
 impl ClientConfig {
     pub fn pool_size(&self) -> usize;
+    pub fn server_count(&self) -> usize;
+    pub fn connections_per_server(&self) -> usize;
+    pub fn runtime_workers(&self) -> usize;
+    pub fn max_connections_per_host(&self) -> usize;
+    pub fn connect_concurrency(&self) -> usize;
+    pub fn connect_concurrency_per_host(&self) -> usize;
     pub fn request_timeout(&self) -> Duration;
     pub fn close_timeout(&self) -> Duration;
     pub fn cleanup_timeout(&self) -> Duration;
@@ -171,6 +184,10 @@ impl QuoteService {
 P0 默认配置数值与现有 Python 入口对齐：pool size 1、server count 1、request timeout 8 秒、heartbeat 30 秒、max pending 256、push count 1024、push bytes 64 MiB、connect concurrency 1。但8秒的作用范围不同：正常 Rust 公共入口将它作为整次业务操作的默认总期限；Python 兼容入口保留每个请求独立8秒，不能给分页、精度预取、批量恢复或其他 helper 追加隐含总8秒。第6节分别定义两套策略。
 
 全局 raw/decoded 容量及 worker 数沿用 runtime 的有界自动计算，不在 facade 复制另一套公式。拟议 SDK 的 `close_timeout` 默认 1 秒；现有单 Engine 使用 `CLOSE_TIMEOUT = Duration::from_secs(1)`（`crates/eltdx-runtime/src/engine.rs:46`），但尚不具备多专属池的 owner 级关闭。实现时在共享 close 线性化处创建一次绝对 shutdown deadline，停止订阅和关闭每个池只能使用剩余时间，不能每池重置为1秒。允许修改 `close_timeout` 也必须把期限传到 runtime，不能只修改外层等待。
+
+当前开发源码新增的多服务器配置在 [并发与速度配置](../concurrency.md#custom-connection-layout) 中说明，已发布的 `3.4.2` 不包含这些新增入口。连接数接受符合运行时容量约束的正整数。候选地址按原顺序去重，有效服务器数取请求值、候选数量与池容量的最小值。未显式设置总数时，由有效服务器数和每台数量推导容量。两种数量都显式设置时须一致。只设总数时按 slot 轮询分配，余数落在靠前的服务器。竞价和资金流保持相同总池容量，各自按候选表收敛服务器数，显式单台上限也在构造阶段校验。
+
+`ClientConfig::connections_per_server()` 返回普通池初始分配中的每台最大值。`TdxClient::connected_hosts()` 为不触发网络的普通池就绪地址快照，允许同一地址重复，快照更新可能稍有延迟，不包含专用池和 F10。`connect()` 保留按需启动和单次心跳确认语义，不保证池内所有连接已建立。
 
 所有 count、bytes、duration 在 build 阶段做范围和 checked arithmetic 验证。`pool_size(0).build()` 返回 `ErrorKind::InvalidArgument`，不 panic。配置中的 `Duration` 避免 Python 浮点秒进入新公共 API。`ClientConfig` 可提供其余只读 getter，不能通过公开字段绕过校验。
 

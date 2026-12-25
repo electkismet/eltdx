@@ -283,9 +283,16 @@ def test_console_entry_points_preserve_success_codes(monkeypatch: pytest.MonkeyP
         def run(self, transport: str) -> None:
             calls.append(transport)
 
-    monkeypatch.setattr(mcp, "create_mcp_server", Server)
-    assert mcp.main() == 0
+    configurations = []
+
+    def create_server(**options):
+        configurations.append(options)
+        return Server()
+
+    monkeypatch.setattr(mcp, "create_mcp_server", create_server)
+    assert mcp.main([]) == 0
     assert calls == [_load_manifest()["cli"]["eltdx-mcp"]["transport"]]
+    assert configurations == [{"max_concurrent_requests": 4, "pool_size": 4}]
 
 
 def test_removed_flat_client_api_stays_removed() -> None:

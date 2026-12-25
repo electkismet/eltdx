@@ -1,5 +1,4 @@
-use std::sync::{mpsc, Arc, Mutex};
-use std::thread;
+use std::sync::{Arc, Mutex};
 
 use eltdx::__python_compat::{LegacyBarTime, LegacyCodeSelection, LegacyExecutor, LegacyOperation};
 use eltdx::types::HqMarket;
@@ -19,7 +18,7 @@ pub fn snapshots(
     codes: Vec<String>,
 ) -> PyResult<Py<PyAny>> {
     let markets = precision_markets(&codes);
-    let batch = run_legacy(py, move |token| {
+    let batch = run_legacy(py, executor.clone(), move |token| {
         let operation =
             executor.begin_operation("python_quotes_snapshots", RawPolicy::Omit, Some(token))?;
         operation.prepare_hq_metadata(&namespace, &markets)?;
@@ -51,7 +50,7 @@ pub fn security_pages(
         )
     })?;
     let market = hq_market(market).map_err(|sdk_error| error::from_sdk(py, sdk_error))?;
-    let pages = run_legacy(py, move |token| {
+    let pages = run_legacy(py, executor.clone(), move |token| {
         let operation =
             executor.begin_operation("python_codes_all", RawPolicy::Omit, Some(token))?;
         let pages = operation.security_pages(&namespace, market, page_size)?;
@@ -81,7 +80,7 @@ pub fn bars(
             ))
         }
     };
-    let series = run_legacy(py, move |token| {
+    let series = run_legacy(py, executor.clone(), move |token| {
         let operation = executor.begin_operation(
             "python_bars",
             if raw {
@@ -120,7 +119,7 @@ pub fn minutes(
     // The original resolver inferred markets before normalization. For example,
     // bare019xxx scans sz even though the request extractor normalizes it to sh.
     let markets = precision_markets(&[original_code]);
-    let result = run_legacy(py, move |token| {
+    let result = run_legacy(py, executor.clone(), move |token| {
         let operation = executor.begin_operation(
             "python_minutes",
             if include_raw {
@@ -230,7 +229,7 @@ pub fn resource(
     request: CommandRequest,
     pin: Option<eltdx_runtime::engine::PinHandle>,
 ) -> PyResult<Py<PyAny>> {
-    let result = run_legacy(py, move |token| {
+    let result = run_legacy(py, executor.clone(), move |token| {
         let operation =
             executor.begin_operation("python_resource", RawPolicy::RetainPayload, Some(token))?;
         let result = operation.resource(request, pin.as_ref())?;
@@ -371,7 +370,7 @@ pub fn trade_read(
             ))
         }
     };
-    let value = run_legacy(py, move |token| {
+    let value = run_legacy(py, executor.clone(), move |token| {
         let operation = executor.begin_operation(
             "python_trade_read",
             if include_raw {
@@ -394,7 +393,7 @@ pub fn quotes(
     request: CommandRequest,
     pin: Option<eltdx_runtime::engine::PinHandle>,
 ) -> PyResult<Py<PyAny>> {
-    let result = run_legacy(py, move |token| {
+    let result = run_legacy(py, executor.clone(), move |token| {
         let operation =
             executor.begin_operation("python_quotes", RawPolicy::RetainPayload, Some(token))?;
         // Python's original resolver already chose and loaded its markets. A
@@ -411,7 +410,7 @@ pub fn suspended(
     executor: LegacyExecutor,
     request: CommandRequest,
 ) -> PyResult<Vec<String>> {
-    run_legacy(py, move |token| {
+    run_legacy(py, executor.clone(), move |token| {
         let operation =
             executor.begin_operation("python_suspended", RawPolicy::RetainPayload, Some(token))?;
         let result = operation.suspended(request)?;
@@ -475,7 +474,7 @@ fn unpriced_domain(
     name: &'static str,
     domain: fn(&LegacyOperation, CommandRequest) -> eltdx::Result<CommandResponse>,
 ) -> PyResult<Py<PyAny>> {
-    let result = run_legacy(py, move |token| {
+    let result = run_legacy(py, executor.clone(), move |token| {
         // Session's original public models retain raw buffers unconditionally.
         let operation = executor.begin_operation(name, RawPolicy::RetainPayload, Some(token))?;
         let result = domain(&operation, request)?;
@@ -534,6 +533,7 @@ fn precision_markets(codes: &[String]) -> Vec<HqMarket> {
 
 fn run_legacy<T>(
     py: Python<'_>,
+    executor: LegacyExecutor,
     task: impl FnOnce(CancellationToken) -> eltdx::Result<T> + Send + 'static,
 ) -> PyResult<T>
 where
@@ -541,14 +541,10 @@ where
 {
     let token = CancellationToken::default();
     let worker_token = token.clone();
-    let (sender, receiver) = mpsc::sync_channel(1);
-    thread::Builder::new()
-        .name("eltdx-python-service".to_owned())
-        .spawn(move || {
-            let _ = sender.send(task(worker_token));
-        })
-        .map_err(|error| PyRuntimeError::new_err(format!("{error}")))?;
-    let receiver = Arc::new(Mutex::new(receiver));
+    let pending = executor
+        .start_service(move || task(worker_token))
+        .map_err(|sdk_error| error::from_sdk(py, sdk_error))?;
+    let receiver = Arc::new(Mutex::new(pending));
 
     loop {
         let pending = Arc::clone(&receiver);
@@ -556,12 +552,15 @@ where
             pending
                 .lock()
                 .ok()
-                .map(|receiver| receiver.recv_timeout(SIGNAL_POLL_INTERVAL))
+                .map(|mut receiver| receiver.wait_timeout(SIGNAL_POLL_INTERVAL))
         });
         match received {
-            Some(Ok(value)) => return value.map_err(|error| error::from_sdk(py, error)),
-            Some(Err(mpsc::RecvTimeoutError::Timeout)) => {}
-            Some(Err(mpsc::RecvTimeoutError::Disconnected)) | None => {
+            Some(Ok(Some(value))) => {
+                return value.map_err(|sdk_error| error::from_sdk(py, sdk_error))
+            }
+            Some(Ok(None)) => {}
+            Some(Err(sdk_error)) => return Err(error::from_sdk(py, sdk_error)),
+            None => {
                 return Err(PyRuntimeError::new_err(
                     "native SDK service worker ended without a result",
                 ));
@@ -571,9 +570,21 @@ where
         if let Err(signal_error) = py.check_signals() {
             token.cancel();
             let pending = Arc::clone(&receiver);
-            let cleanup = py.detach(move || pending.lock().ok().map(|receiver| receiver.recv()));
+            let cleanup = py.detach(move || {
+                pending.lock().ok().map(|mut receiver| {
+                    if receiver.cancel_queued() {
+                        return Ok(None);
+                    }
+                    loop {
+                        match receiver.wait_timeout(SIGNAL_POLL_INTERVAL) {
+                            Ok(None) => continue,
+                            result => break result,
+                        }
+                    }
+                })
+            });
             match cleanup {
-                Some(Ok(Err(cleanup_error)))
+                Some(Ok(Some(Err(cleanup_error))))
                     if cleanup_error.kind() == ErrorKind::CancelUnconfirmed =>
                 {
                     signal_error.set_cause(py, Some(error::from_sdk(py, cleanup_error)));

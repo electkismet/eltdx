@@ -4,7 +4,7 @@
 mod hq_server;
 
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use eltdx::types::{AdjustMode, BarTime, DelistedQuery, KlineKind, KlinePeriod, KlineQuery};
@@ -190,6 +190,116 @@ fn collect_continues_after_short_pages_and_reverses_only_page_order(
             .collect::<Vec<_>>(),
         vec![1, 1, 0, 0]
     );
+    client.close()?;
+    server.finish()?;
+    Ok(())
+}
+
+#[test]
+fn collect_restarts_the_security_from_its_first_page_after_disconnect(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let failed_once = Arc::new(AtomicUsize::new(0));
+    let observed_offsets = Arc::new(Mutex::new(Vec::new()));
+    let make_handler = |server_index: usize| {
+        let failed_once = Arc::clone(&failed_once);
+        let observed_offsets = Arc::clone(&observed_offsets);
+        move |request: &RequestFrame, connection: &hq_server::Connection| match request.msg_type {
+            0x044d => catalog(request),
+            0x052d => {
+                let offset = request_offset(request, false);
+                observed_offsets
+                    .lock()
+                    .unwrap()
+                    .push((server_index, offset));
+                if offset == 1
+                    && failed_once
+                        .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok()
+                {
+                    connection.disconnect().unwrap();
+                    return Vec::new();
+                }
+                match offset {
+                    0 => kline_payload(request, &[(2026_0813, 9, 30)]),
+                    1 => kline_payload(request, &[(2026_0813, 9, 35)]),
+                    2 => kline_payload(request, &[]),
+                    other => panic!("unexpected K-line offset {other}"),
+                }
+            }
+            other => panic!("unexpected command 0x{other:04x}"),
+        }
+    };
+    let primary = Server::start_controlled(make_handler(0))?;
+    let secondary = Server::start_controlled(make_handler(1))?;
+    let client = TdxClient::builder()
+        .endpoints(vec![primary.address, secondary.address])
+        .pool_size(2)
+        .max_connections(2)
+        .heartbeat_interval(None)
+        .build()?;
+    let query = KlineQuery::new()
+        .with_period(KlinePeriod::Min5)?
+        .with_pages(PageOptions::new(1, 3, 4)?)?;
+
+    let result = client
+        .klines()
+        .collect(&id("sh600000"), &query, &OperationOptions::default());
+    assert!(
+        result.is_ok(),
+        "collection should restart after a transport disconnect: {result:?}"
+    );
+    let result = result?;
+    assert_eq!(result.bars().items().len(), 2);
+    assert_eq!(result.pages_read(), 3);
+    let offsets = observed_offsets.lock().unwrap();
+    assert_eq!(
+        offsets
+            .iter()
+            .map(|(_, offset)| *offset)
+            .collect::<Vec<_>>(),
+        vec![0, 1, 0, 1, 2]
+    );
+    assert_eq!(offsets[0].0, offsets[1].0);
+    drop(offsets);
+    client.close()?;
+    primary.finish()?;
+    secondary.finish()?;
+    Ok(())
+}
+
+#[test]
+fn collect_does_not_restart_after_the_extra_attempt_budget_is_exhausted(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let observed_offsets = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&observed_offsets);
+    let server = Server::start_controlled(move |request, connection| match request.msg_type {
+        0x044d => catalog(request),
+        0x052d => {
+            let offset = request_offset(request, false);
+            observed.lock().unwrap().push(offset);
+            if offset == 1 {
+                connection.disconnect().unwrap();
+                return Vec::new();
+            }
+            kline_payload(request, &[(2026_0813, 9, 30)])
+        }
+        other => panic!("unexpected command 0x{other:04x}"),
+    })?;
+    let client = TdxClient::builder()
+        .endpoints(vec![server.address])
+        .pool_size(1)
+        .extra_attempt_budget(0)
+        .heartbeat_interval(None)
+        .build()?;
+    let query = KlineQuery::new()
+        .with_period(KlinePeriod::Min5)?
+        .with_pages(PageOptions::new(1, 3, 4)?)?;
+    let error = client
+        .klines()
+        .collect(&id("sh600000"), &query, &OperationOptions::default())
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::LimitExceeded);
+    assert_eq!(*observed_offsets.lock().unwrap(), vec![0, 1]);
     client.close()?;
     server.finish()?;
     Ok(())
@@ -785,6 +895,7 @@ fn repeated_times_in_distinct_pages_are_kept_and_many_preserves_occurrences(
     })?;
     let client = TdxClient::builder()
         .endpoints(vec![server.address])
+        .pool_size(2)
         .heartbeat_interval(None)
         .build()?;
     let query = KlineQuery::new()
@@ -823,6 +934,106 @@ fn repeated_times_in_distinct_pages_are_kept_and_many_preserves_occurrences(
     }
     client.close()?;
     server.finish()?;
+    Ok(())
+}
+
+#[test]
+fn many_methods_overlap_and_keep_each_collection_on_its_own_source(
+) -> Result<(), Box<dyn std::error::Error>> {
+    for method in 0..4 {
+        let arrivals = Arc::new((Mutex::new(0_usize), Condvar::new()));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let observed_arrivals = Arc::clone(&arrivals);
+        let observed_requests = Arc::clone(&requests);
+        let server = Server::start_controlled(move |request, connection| {
+            let delisted = request.msg_type == 0x052b;
+            assert!(matches!(request.msg_type, 0x052b | 0x052d));
+            let position = request_offset(request, delisted);
+            observed_requests.lock().unwrap().push((
+                connection.identity(),
+                request.data[2..8].to_vec(),
+                position,
+            ));
+            if position == 0 {
+                let (entered, ready) = &*observed_arrivals;
+                let mut entered = entered.lock().unwrap();
+                *entered += 1;
+                ready.notify_all();
+                let (entered, _) = ready
+                    .wait_timeout_while(entered, Duration::from_secs(1), |entered| *entered < 2)
+                    .unwrap();
+                assert!(*entered >= 2, "stock reads must overlap");
+            }
+            if delisted {
+                match position {
+                    0 => delisted_payload(&[(2026_0813, 1)]),
+                    1 => delisted_payload(&[]),
+                    other => panic!("unexpected offset {other}"),
+                }
+            } else {
+                match position {
+                    0 => kline_payload(request, &[(2026_0813, 0, 0)]),
+                    1 => kline_payload(request, &[]),
+                    other => panic!("unexpected offset {other}"),
+                }
+            }
+        })?;
+        let client = TdxClient::builder()
+            .endpoints(vec![server.address])
+            .pool_size(2)
+            .max_connections(2)
+            .heartbeat_interval(None)
+            .build()?;
+        let ids = [id("sh600000"), id("sz000002"), id("sh600000")];
+        let query = KlineQuery::new()
+            .with_period(KlinePeriod::Day)?
+            .with_count(1)?
+            .with_pages(PageOptions::new(1, 2, 2)?)?;
+        let delisted_query = DelistedQuery::new()
+            .with_count(1)?
+            .with_pages(PageOptions::new(1, 2, 2)?)?;
+        let options = OperationOptions::default().with_raw(RawPolicy::RetainWire);
+        let service = client.klines();
+        let batch = match method {
+            0 => service.page_many(&ids, &query, &options)?,
+            1 => service.collect_many(&ids, &query, &options)?,
+            2 => service.delisted_page_many(&ids, &delisted_query, &options)?,
+            3 => service.delisted_collect_many(&ids, &delisted_query, &options)?,
+            _ => unreachable!(),
+        };
+        for (index, item) in batch.items().iter().enumerate() {
+            assert_eq!(item.input_index(), index);
+            assert_eq!(item.security(), &ids[index]);
+            assert!(
+                matches!(item.state(), eltdx::BatchItemState::Present(series)
+                if series.id() == &ids[index] && series.bars().items().len() == 1)
+            );
+        }
+        let pages_per_stock = if method % 2 == 0 { 1 } else { 2 };
+        let raw = batch.meta().raw().unwrap();
+        assert_eq!(raw.payloads().len(), ids.len() * pages_per_stock);
+        assert_eq!(raw.wire_frames().unwrap().len(), raw.payloads().len());
+        assert_eq!(raw.row_ranges().len(), ids.len());
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), ids.len() * pages_per_stock);
+        assert_ne!(requests[0].0, requests[1].0);
+        for connection in [requests[0].0, requests[1].0] {
+            let stock_requests = requests
+                .iter()
+                .filter(|request| request.0 == connection)
+                .collect::<Vec<_>>();
+            for stock in stock_requests.chunks(pages_per_stock) {
+                assert_eq!(stock.len(), pages_per_stock);
+                for (position, request) in stock.iter().enumerate() {
+                    assert_eq!(request.1, stock[0].1);
+                    assert_eq!(usize::from(request.2), position);
+                }
+            }
+        }
+        drop(requests);
+        client.close()?;
+        server.finish()?;
+    }
     Ok(())
 }
 

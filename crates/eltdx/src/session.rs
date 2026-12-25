@@ -230,6 +230,7 @@ pub(crate) struct SessionOwner {
     state: Mutex<SessionState>,
     changed: Condvar,
     cleanup: Arc<CleanupControl>,
+    service_executor: Mutex<Option<Arc<crate::scheduling::Executor>>>,
 }
 
 impl SessionOwner {
@@ -270,11 +271,32 @@ impl SessionOwner {
             }),
             changed: Condvar::new(),
             cleanup: Arc::new(CleanupControl::default()),
+            service_executor: Mutex::new(None),
         }
     }
 
     pub(crate) fn metadata(&self) -> &Arc<MetadataStore> {
         &self.metadata
+    }
+
+    pub(crate) fn service_executor(
+        &self,
+        capacity: usize,
+    ) -> Result<Arc<crate::scheduling::Executor>> {
+        let mut cached = self
+            .service_executor
+            .lock()
+            .map_err(|_| poisoned_state_error())?;
+        if let Some(executor) = cached.as_ref() {
+            self.ensure_open()?;
+            executor.prepare(capacity)?;
+            return Ok(Arc::clone(executor));
+        }
+        let executor = Arc::new(crate::scheduling::Executor::default());
+        self.register_task_group(executor.clone())?;
+        executor.prepare(capacity)?;
+        *cached = Some(Arc::clone(&executor));
+        Ok(executor)
     }
     pub(crate) fn calendar(&self) -> &crate::calendar::CalendarCache {
         &self.calendar

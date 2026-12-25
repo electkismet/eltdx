@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -8,7 +8,7 @@ use eltdx_runtime::execution::AttemptAuthorization;
 use url::Url;
 
 use super::control::Control;
-use super::http::WireReply;
+use super::http::{ConnectionKey, IdleConnection, WireReply};
 use super::F10Config;
 use crate::operation::OperationContext;
 use crate::session::OwnerTaskGroup;
@@ -24,7 +24,6 @@ pub(crate) enum Work {
     },
 }
 struct State {
-    handle: Option<JoinHandle<()>>,
     result: Option<Result<WireReply>>,
     done: bool,
 }
@@ -41,6 +40,7 @@ impl std::fmt::Debug for Job {
 }
 impl Job {
     pub fn execute(
+        pool: &Pool,
         config: F10Config,
         work: Work,
         authorization: Arc<dyn AttemptAuthorization>,
@@ -49,7 +49,6 @@ impl Job {
     ) -> Result<WireReply> {
         let job = Arc::new(Self {
             state: Mutex::new(State {
-                handle: None,
                 result: None,
                 done: false,
             }),
@@ -71,22 +70,32 @@ impl Job {
             deadline,
         };
         let task = Arc::clone(&job);
-        let mut state = job.state.lock().map_err(|_| poisoned())?;
-        let handle = thread::Builder::new()
-            .name("eltdx-f10-operation".to_owned())
-            .spawn(move || {
+        let key = match &work {
+            Work::Connect(_) => None,
+            Work::Post { url, .. } => Some(ConnectionKey::new(&config, url)),
+        };
+        let submitted = pool.submit(
+            context,
+            key,
+            Box::new(move |worker, runtime, idle| {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     control.check(TimeoutPhase::Startup)?;
-                    let runtime = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .map_err(|error| {
-                            Error::new(ErrorKind::Internal, "cannot start F10 runtime")
-                                .with_source(error)
-                        })?;
-                    let result = runtime.block_on(async {
+                    if runtime.is_none() {
+                        *runtime = Some(
+                            tokio::runtime::Builder::new_current_thread()
+                                .enable_all()
+                                .build()
+                                .map_err(|error| {
+                                    Error::new(ErrorKind::Internal, "cannot start F10 runtime")
+                                        .with_source(error)
+                                })?,
+                        );
+                    }
+                    let runtime = runtime.as_ref().ok_or_else(poisoned)?;
+                    runtime.block_on(async {
                         match work {
                             Work::Connect(url) => {
+                                idle.take();
                                 super::http::connect(&config, &url, authorization, &control).await
                             }
                             Work::Post {
@@ -96,6 +105,8 @@ impl Job {
                                 retain_wire,
                             } => {
                                 super::http::post(
+                                    idle,
+                                    &worker.ready,
                                     &config,
                                     url,
                                     body,
@@ -107,13 +118,31 @@ impl Job {
                                 .await
                             }
                         }
+                    })
+                }));
+                let result = match result {
+                    Ok(result) => result,
+                    Err(_) => {
+                        idle.take();
+                        runtime.take();
+                        Err(Error::new(ErrorKind::Internal, "F10 worker panicked"))
+                    }
+                };
+                if let Some(active) = runtime.as_ref() {
+                    active.block_on(async {
+                        tokio::task::yield_now().await;
+                        tokio::task::yield_now().await;
                     });
-                    // No blocking async tasks are spawned. Runtime drop cancels and
-                    // destroys all remaining DNS/connection futures synchronously.
-                    drop(runtime);
-                    result
-                }))
-                .unwrap_or_else(|_| Err(Error::new(ErrorKind::Internal, "F10 worker panicked")));
+                    if active.metrics().num_alive_tasks() != 0 {
+                        idle.take();
+                        runtime.take();
+                    }
+                }
+                worker
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .running = false;
                 let mut state = task
                     .state
                     .lock()
@@ -121,19 +150,13 @@ impl Job {
                 state.result = Some(result);
                 state.done = true;
                 task.changed.notify_all();
-            });
-        match handle {
-            Ok(handle) => state.handle = Some(handle),
-            Err(error) => {
-                state.done = true;
-                drop(state);
-                context.owner().unregister_task_group(&registered);
-                return Err(
-                    Error::new(ErrorKind::Internal, "cannot spawn F10 worker").with_source(error)
-                );
-            }
+            }),
+        );
+        if let Err(error) = submitted {
+            job.state.lock().map_err(|_| poisoned())?.done = true;
+            context.owner().unregister_task_group(&registered);
+            return Err(error);
         }
-        drop(state);
         let guard = StopOnDrop(Arc::clone(&job));
         let output = loop {
             if let Err(root) = context.check_boundary(TimeoutPhase::Response) {
@@ -158,16 +181,9 @@ impl Job {
                 }
             }
             let mut state = job.state.lock().map_err(|_| poisoned())?;
-            if state.done
-                && state
-                    .handle
-                    .as_ref()
-                    .is_none_or(|handle| handle.is_finished())
-            {
+            if state.done {
                 let result = state.result.take().ok_or_else(poisoned)?;
                 drop(state);
-                // A completed call must not start the parent's terminal cleanup
-                // budget: later pages/prerequisites still share that parent.
                 if let Err(cleanup) = job.close_until(Instant::now()) {
                     let root = match result {
                         Err(root) => root,
@@ -175,7 +191,7 @@ impl Job {
                     };
                     return Err(Error::new(
                         ErrorKind::CancelUnconfirmed,
-                        "F10 completed worker could not be joined",
+                        "F10 completed job could not be released",
                     )
                     .with_source(root)
                     .with_cleanup_failure(cleanup));
@@ -207,19 +223,175 @@ impl OwnerTaskGroup for Job {
     }
     fn close_until(&self, deadline: Instant) -> Result<()> {
         self.stop();
-        let handle = {
+        {
             let mut state = self.state.lock().map_err(|_| poisoned())?;
-            while !state.done
-                || state
-                    .handle
-                    .as_ref()
-                    .is_some_and(|handle| !handle.is_finished())
-            {
+            while !state.done {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
                     return Err(Error::new(
                         ErrorKind::CloseTimeout,
                         "F10 worker did not retire before cleanup deadline",
+                    ));
+                }
+                state = self
+                    .changed
+                    .wait_timeout(state, remaining.min(Duration::from_millis(2)))
+                    .map_err(|_| poisoned())?
+                    .0;
+            }
+        }
+        self._slot.lock().map_err(|_| poisoned())?.take();
+        Ok(())
+    }
+    fn completed(&self) -> bool {
+        self.state.lock().map(|state| state.done).unwrap_or(false)
+    }
+}
+fn poisoned() -> Error {
+    Error::new(ErrorKind::Internal, "F10 job state unavailable")
+}
+
+type Task = Box<
+    dyn FnOnce(&Worker, &mut Option<tokio::runtime::Runtime>, &mut Option<IdleConnection>) + Send,
+>;
+
+#[derive(Default)]
+struct WorkerState {
+    handle: Option<JoinHandle<()>>,
+    pending: Option<Task>,
+    running: bool,
+    key: Option<ConnectionKey>,
+}
+#[derive(Default)]
+struct Worker {
+    state: Mutex<WorkerState>,
+    changed: Condvar,
+    stopped: AtomicBool,
+    thread: OnceLock<thread::Thread>,
+    ready: Arc<tokio::sync::Notify>,
+}
+impl std::fmt::Debug for Worker {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("F10Worker").finish_non_exhaustive()
+    }
+}
+impl Worker {
+    fn matches(&self, key: &Option<ConnectionKey>) -> bool {
+        self.state
+            .lock()
+            .map(|state| key.is_none() || state.key.is_none() || state.key == *key)
+            .unwrap_or(false)
+    }
+    fn load(&self) -> usize {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if self.stopped.load(Ordering::Acquire) {
+            usize::MAX
+        } else {
+            usize::from(state.running) + usize::from(state.pending.is_some())
+        }
+    }
+    fn available(&self) -> bool {
+        self.state
+            .lock()
+            .map(|state| !self.stopped.load(Ordering::Acquire) && state.pending.is_none())
+            .unwrap_or(false)
+    }
+    fn submit(self: &Arc<Self>, key: Option<ConnectionKey>, task: Task) -> Result<()> {
+        let mut state = self.state.lock().map_err(|_| poisoned())?;
+        if self.stopped.load(Ordering::Acquire) {
+            return Err(Error::new(ErrorKind::Closed, "F10 worker is closed"));
+        }
+        if state.pending.is_some() {
+            return Err(Error::new(ErrorKind::Internal, "F10 worker queue is full"));
+        }
+        state.pending = Some(task);
+        state.key = key;
+        if state.handle.is_none() {
+            let worker = Arc::clone(self);
+            match thread::Builder::new()
+                .name("eltdx-f10-worker".to_owned())
+                .spawn(move || worker.run())
+            {
+                Ok(handle) => state.handle = Some(handle),
+                Err(error) => {
+                    state.pending.take();
+                    return Err(Error::new(ErrorKind::Internal, "cannot spawn F10 worker")
+                        .with_source(error));
+                }
+            }
+        }
+        if let Some(worker) = self.thread.get() {
+            worker.unpark();
+        }
+        self.ready.notify_one();
+        Ok(())
+    }
+    fn run(&self) {
+        let _ = self.thread.set(thread::current());
+        let mut runtime: Option<tokio::runtime::Runtime> = None;
+        let mut idle: Option<IdleConnection> = None;
+        loop {
+            let task = {
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                let task = state.pending.take();
+                state.running = task.is_some();
+                task
+            };
+            let Some(task) = task else {
+                if self.stopped.load(Ordering::Acquire) {
+                    break;
+                }
+                match (runtime.as_ref(), idle.as_mut()) {
+                    (Some(runtime), Some(connection)) => {
+                        if runtime.block_on(connection.wait(&self.ready)) {
+                            idle.take();
+                        }
+                    }
+                    _ => thread::park(),
+                }
+                continue;
+            };
+            task(self, &mut runtime, &mut idle);
+            self.state
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .running = false;
+            self.changed.notify_all();
+        }
+        drop(idle);
+        drop(runtime);
+        self.changed.notify_all();
+    }
+}
+impl OwnerTaskGroup for Worker {
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+        if let Some(worker) = self.thread.get() {
+            worker.unpark();
+        }
+        self.ready.notify_one();
+        self.changed.notify_all();
+    }
+    fn close_until(&self, deadline: Instant) -> Result<()> {
+        self.stop();
+        let handle = {
+            let mut state = self.state.lock().map_err(|_| poisoned())?;
+            while state
+                .handle
+                .as_ref()
+                .is_some_and(|handle| !handle.is_finished())
+            {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(Error::new(
+                        ErrorKind::CloseTimeout,
+                        "F10 worker did not stop before cleanup deadline",
                     ));
                 }
                 state = self
@@ -235,19 +407,62 @@ impl OwnerTaskGroup for Job {
                 .join()
                 .map_err(|_| Error::new(ErrorKind::Internal, "F10 worker join failed"))?;
         }
-        self._slot.lock().map_err(|_| poisoned())?.take();
         Ok(())
     }
     fn completed(&self) -> bool {
-        self.state.lock().map(|state| state.done).unwrap_or(false)
+        self.state
+            .lock()
+            .map(|state| {
+                self.stopped.load(Ordering::Acquire)
+                    && state
+                        .handle
+                        .as_ref()
+                        .is_none_or(|handle| handle.is_finished())
+            })
+            .unwrap_or(false)
     }
 }
-fn poisoned() -> Error {
-    Error::new(ErrorKind::Internal, "F10 job state unavailable")
+#[derive(Debug)]
+pub(crate) struct Pool {
+    workers: Mutex<Vec<Arc<Worker>>>,
+    maximum: usize,
+}
+impl Pool {
+    pub fn new(maximum: usize) -> Self {
+        Self {
+            workers: Mutex::new(Vec::new()),
+            maximum,
+        }
+    }
+    fn submit(
+        &self,
+        context: &OperationContext,
+        key: Option<ConnectionKey>,
+        task: Task,
+    ) -> Result<()> {
+        let mut workers = self.workers.lock().map_err(|_| poisoned())?;
+        let available = workers
+            .iter()
+            .min_by_key(|worker| (worker.load(), !worker.matches(&key)));
+        if available.is_none_or(|worker| worker.load() != 0 || !worker.matches(&key))
+            && workers.len() < self.maximum
+        {
+            let worker = Arc::new(Worker::default());
+            context
+                .owner()
+                .register_task_group(Arc::clone(&worker) as Arc<dyn OwnerTaskGroup>)?;
+            workers.push(Arc::clone(&worker));
+            worker.submit(key, task)
+        } else {
+            available
+                .filter(|worker| worker.load() == 0)
+                .or_else(|| workers.iter().find(|worker| worker.available()))
+                .ok_or_else(poisoned)?
+                .submit(key, task)
+        }
+    }
 }
 
-/// Limit active per-call runtimes before starting threads. Waiting callers are
-/// synchronous, cancellation-aware and covered by the original operation clock.
 #[derive(Debug)]
 pub(crate) struct Concurrency {
     active: Mutex<usize>,
@@ -310,5 +525,72 @@ impl Drop for Lease {
             .unwrap_or_else(|poison| poison.into_inner());
         *active = active.saturating_sub(1);
         self.0.changed.notify_one();
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::f10::F10Client;
+    use crate::OperationOptions;
+    use std::sync::mpsc;
+
+    #[test]
+    fn stop_signals_without_waiting_for_worker_state() {
+        let worker = Worker::default();
+        let state = worker.state.lock().expect("worker state");
+        worker.stop();
+        assert!(worker.stopped.load(Ordering::Acquire));
+        drop(state);
+        worker
+            .close_until(Instant::now())
+            .expect("lazy worker closes");
+    }
+
+    #[test]
+    fn sequential_jobs_reuse_worker_and_runtime_until_owner_close() {
+        let client = F10Client::builder().build().expect("lazy owner");
+        let context = client
+            .context(Instant::now(), "reuse", &OperationOptions::default())
+            .expect("operation");
+        let pool = Pool::new(1);
+        let (sent, received) = mpsc::channel();
+        let mut observations = Vec::new();
+        for _ in 0..2 {
+            let sent = sent.clone();
+            pool.submit(
+                &context,
+                None,
+                Box::new(move |_, runtime, _| {
+                    let reused = runtime.is_some();
+                    if runtime.is_none() {
+                        *runtime = Some(
+                            tokio::runtime::Builder::new_current_thread()
+                                .enable_all()
+                                .build()
+                                .expect("runtime"),
+                        );
+                    }
+                    sent.send((thread::current().id(), reused))
+                        .expect("observation");
+                }),
+            )
+            .expect("worker accepts job");
+            observations.push(
+                received
+                    .recv_timeout(Duration::from_secs(1))
+                    .expect("job finished"),
+            );
+        }
+        assert!(!observations[0].1);
+        assert!(observations[1].1);
+        assert_eq!(observations[0].0, observations[1].0);
+        context.finish().expect("operation finished");
+        drop(context);
+        client.close().expect("owner joins reusable worker");
+        let workers = pool.workers.lock().expect("pool");
+        assert_eq!(workers.len(), 1);
+        assert!(workers[0].state.lock().expect("worker").handle.is_none());
     }
 }

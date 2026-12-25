@@ -42,6 +42,22 @@ fn request() -> CommandRequest {
     })
 }
 
+#[test]
+fn cloned_context_retires_only_after_its_last_handle() {
+    let (owner, operation) = context(4, OperationOptions::default());
+    let sponsor = operation.sponsor();
+    let sibling = operation.clone();
+    drop(sibling);
+    operation.check_boundary(TimeoutPhase::Admission).unwrap();
+    sponsor.check_boundary().unwrap();
+    drop(operation);
+    assert_eq!(
+        sponsor.check_boundary().unwrap_err().kind(),
+        ErrorKind::Cancelled
+    );
+    owner.close().unwrap();
+}
+
 #[cfg(feature = "mac")]
 #[test]
 fn composition_request_limit_covers_pages_metadata_fallback_and_injected_sources() {
@@ -714,7 +730,7 @@ fn profile_page_options_and_work_overflow_are_explicit() {
 }
 
 #[test]
-fn cleanup_is_once_only_independent_of_business_token_and_tightens_on_close() {
+fn cleanup_deadline_is_shared_independent_of_business_token_and_tightens_on_close() {
     let token = CancellationToken::default();
     let (owner, operation) = context(
         32,
@@ -722,9 +738,16 @@ fn cleanup_is_once_only_independent_of_business_token_and_tightens_on_close() {
     );
     token.cancel();
     operation
-        .claim_cleanup()
+        .ensure_cleanup_budget()
         .expect("cancelled token cannot prevent cleanup");
-    assert!(operation.claim_cleanup().is_err());
+    let original = operation.budget.state.lock().unwrap().cleanup_deadline;
+    let sibling = operation.clone();
+    sibling.ensure_cleanup_budget().unwrap();
+    assert_eq!(
+        sibling.budget.state.lock().unwrap().cleanup_deadline,
+        original
+    );
+    drop(sibling);
     let closer = {
         let owner = Arc::clone(&owner);
         thread::spawn(move || owner.close())

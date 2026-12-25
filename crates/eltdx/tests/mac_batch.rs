@@ -7,7 +7,7 @@ use eltdx::ex::{ExCode, ExInstrumentId, ExMarketId};
 use eltdx::mac::{ex_query::BarsQuery, handshake::LoginReplyRules, MacExClient};
 use eltdx::{ErrorKind, OperationOptions};
 use std::num::{NonZeroU32, NonZeroUsize};
-use std::sync::{mpsc, Arc, Barrier};
+use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::time::Duration;
 use wire::{bars, bars_request, eof, frame, join, peer, request, Case};
 
@@ -32,19 +32,40 @@ fn login(stream: &mut std::net::TcpStream) -> Case {
 
 #[test]
 fn batch_rotates_hosts_reuses_connections_and_preserves_input_order() -> Case {
-    let barrier = Arc::new(Barrier::new(2));
+    let (sent, received) = mpsc::channel();
+    let received = Arc::new(Mutex::new(received));
+    let assignments = Arc::new(Mutex::new(Vec::new()));
     let mut endpoints = Vec::new();
     let mut tasks = Vec::new();
-    for price in [10.0, 20.0] {
-        let barrier = Arc::clone(&barrier);
+    for worker in 0..2 {
+        let sent = sent.clone();
+        let received = Arc::clone(&received);
+        let assignments = Arc::clone(&assignments);
         let (endpoint, task) = peer(move |mut stream| {
             login(&mut stream)?;
-            bars_request(&mut stream, 1, 0, 0, 1)?;
-            barrier.wait();
-            frame(&mut stream, &bars(&[(20261117, price)])?)?;
-            bars_request(&mut stream, 1, 0, 0, 1)?;
-            frame(&mut stream, &bars(&[(20261117, price + 1.0)])?)?;
-            eof(&mut stream)
+            while stream.peek(&mut [0])? != 0 {
+                let body = request(&mut stream, 1, 0x122e)?;
+                let code = std::str::from_utf8(&body[2..24])?.trim_end_matches('\0');
+                assignments.lock().unwrap().push((worker, code.to_owned()));
+                let price = match code {
+                    "SLOW" => {
+                        received
+                            .lock()
+                            .unwrap()
+                            .recv_timeout(Duration::from_secs(2))?;
+                        10.0
+                    }
+                    "FAST" => 20.0,
+                    "NEXT" => 30.0,
+                    "LAST" => {
+                        sent.send(())?;
+                        40.0
+                    }
+                    _ => return Err("unexpected batch code".into()),
+                };
+                frame(&mut stream, &bars(&[(20261117, price)])?)?;
+            }
+            Ok(())
         })?;
         endpoints.push(endpoint);
         tasks.push(task);
@@ -55,10 +76,11 @@ fn batch_rotates_hosts_reuses_connections_and_preserves_input_order() -> Case {
         .build()?;
     let rows = client.bars_batch(
         &[
-            query("IFL0")?,
-            query("ICL0")?,
-            query("IFL0")?,
-            query("IHL0")?,
+            query("SLOW")?,
+            query("FAST")?,
+            query("NEXT")?,
+            query("LAST")?,
+            query("FAST")?,
         ],
         NonZeroUsize::new(2).unwrap(),
         &OperationOptions::default(),
@@ -67,10 +89,21 @@ fn batch_rotates_hosts_reuses_connections_and_preserves_input_order() -> Case {
         .into_iter()
         .map(|row| row.map(|bars| bars[0].close().value().as_f64()))
         .collect::<eltdx::Result<Vec<_>>>()?;
-    assert_eq!(prices, [10.0, 20.0, 11.0, 21.0]);
+    assert_eq!(prices, [10.0, 20.0, 30.0, 40.0, 20.0]);
     for task in tasks {
         join(task)?;
     }
+    let assignments = assignments.lock().unwrap();
+    assert_eq!(assignments.len(), 5);
+    let slow = assignments
+        .iter()
+        .find(|(_, code)| code == "SLOW")
+        .unwrap()
+        .0;
+    assert!(assignments
+        .iter()
+        .filter(|(_, code)| matches!(code.as_str(), "NEXT" | "LAST"))
+        .all(|(worker, _)| *worker != slow));
     // A finished batch retires its own sessions and leaves its parent open.
     assert!(client
         .bars_batch(&[], NonZeroUsize::MIN, &OperationOptions::default())
@@ -81,14 +114,19 @@ fn batch_rotates_hosts_reuses_connections_and_preserves_input_order() -> Case {
 
 #[test]
 fn batch_keeps_good_rows_when_another_host_rejects_login() -> Case {
-    let (good, good_task) = peer(|mut stream| {
-        login(&mut stream)?;
+    let barrier = Arc::new(Barrier::new(2));
+    let good_barrier = Arc::clone(&barrier);
+    let (good, good_task) = peer(move |mut stream| {
+        request(&mut stream, 1, 0x2454)?;
+        good_barrier.wait();
+        frame(&mut stream, b"accepted")?;
         bars_request(&mut stream, 1, 0, 0, 1)?;
         frame(&mut stream, &bars(&[(20261117, 10.0)])?)?;
         eof(&mut stream)
     })?;
-    let (bad, bad_task) = peer(|mut stream| {
+    let (bad, bad_task) = peer(move |mut stream| {
         request(&mut stream, 1, 0x2454)?;
+        barrier.wait();
         frame(&mut stream, b"denied")?;
         eof(&mut stream)
     })?;
@@ -103,8 +141,14 @@ fn batch_keeps_good_rows_when_another_host_rejects_login() -> Case {
         NonZeroUsize::new(2).unwrap(),
         &OperationOptions::default(),
     )?;
-    assert_eq!(rows[0].as_ref().unwrap().len(), 1);
-    assert_eq!(rows[1].as_ref().unwrap_err().kind(), ErrorKind::Protocol);
+    assert_eq!(rows.iter().filter(|result| result.is_ok()).count(), 1);
+    assert_eq!(
+        rows.iter()
+            .find_map(|result| result.as_ref().err())
+            .unwrap()
+            .kind(),
+        ErrorKind::Protocol
+    );
     client.close()?;
     join(good_task)?;
     join(bad_task)

@@ -292,6 +292,11 @@ impl OperationBudget {
             })
         })
     }
+
+    pub(crate) fn charge_extra_attempt(self: &Arc<Self>) -> Result<()> {
+        let mut reservation = self.reserve_scoped(true, None, None, None)?;
+        reservation.commit(Instant::now(), None)
+    }
 }
 
 #[derive(Debug)]

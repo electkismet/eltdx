@@ -22,6 +22,20 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Default)]
 pub(super) struct Subscriptions(Arc<Mutex<HashMap<String, Registration>>>);
 
+impl Subscriptions {
+    pub(super) fn cancel_all(&self) -> Result<()> {
+        let mut registrations = self
+            .0
+            .lock()
+            .map_err(|_| RpcError::internal("subscription registry unavailable"))?;
+        for registration in registrations.values() {
+            registration.token.cancel();
+        }
+        registrations.clear();
+        Ok(())
+    }
+}
+
 struct Registration {
     peer: u64,
     token: CancellationToken,
@@ -149,17 +163,19 @@ pub(super) async fn subscribe(app: &App, peer: &Peer, params: Value) -> Result<V
         .collect::<Vec<_>>();
     let client = app.client.clone();
     let codes = ids.iter().map(|id| format!("{id}")).collect::<Vec<_>>();
-    let (initial, mut subscription) = tokio::task::spawn_blocking(move || {
-        let options = OperationOptions::default().with_raw(RawPolicy::RetainPayload);
-        let initial = quote::refresh_page(&client.quotes().depth(&ids, &options)?);
-        let subscription =
-            client
-                .quotes()
-                .subscribe(&ids, &SubscriptionOptions::default(), &options)?;
-        Ok::<_, RpcError>((initial, subscription))
-    })
-    .await
-    .map_err(|error| RpcError::internal(format!("{error}")))??;
+    let stream_permit = app.streams.acquire()?;
+    let (initial, mut subscription, stream_permit) = app
+        .requests
+        .run(move || {
+            let options = OperationOptions::default().with_raw(RawPolicy::RetainPayload);
+            let initial = quote::refresh_page(&client.quotes().depth(&ids, &options)?);
+            let subscription =
+                client
+                    .quotes()
+                    .subscribe(&ids, &SubscriptionOptions::default(), &options)?;
+            Ok((initial, subscription, stream_permit))
+        })
+        .await?;
 
     let serial = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let high = (RandomState::new().hash_one(serial) & !0xf000) | 0x4000;
@@ -179,11 +195,13 @@ pub(super) async fn subscribe(app: &App, peer: &Peer, params: Value) -> Result<V
         );
     let events = Arc::clone(&peer.events);
     let subscription_id = id.clone();
+    let registrations = app.subscriptions.clone();
     tokio::task::spawn_blocking(move || {
-        let options = OperationOptions::default()
-            .with_timeout(Duration::from_millis(500))
-            .with_cancellation(token.clone());
+        let _permit = stream_permit;
         while !token.is_cancelled() {
+            let options = OperationOptions::default()
+                .with_timeout(Duration::from_millis(500))
+                .with_cancellation(token.clone());
             let event = match subscription.next_event(&options) {
                 Ok(Some(PushEvent::Update(record))) => json!({
                     "event": "quote", "subscription_id": subscription_id, "data": quote::update(&record)
@@ -205,7 +223,16 @@ pub(super) async fn subscribe(app: &App, peer: &Peer, params: Value) -> Result<V
                 events.push(event);
             }
         }
-        let _ = subscription.close();
+        if let Err(error) = subscription.close() {
+            eprintln!("quote subscription cleanup failed: {error}");
+            events.push(json!({"event": "error", "subscription_id": subscription_id, "error": RpcError::from(error).detail()}));
+        }
+        match registrations.0.lock() {
+            Ok(mut registrations) => {
+                registrations.remove(&subscription_id);
+            }
+            Err(error) => eprintln!("subscription registry cleanup failed: {error}"),
+        }
     });
     Ok(json!({"subscription_id": id, "codes": codes, "initial": initial}))
 }

@@ -63,6 +63,8 @@ nav:
   - Rust 文档: rust-sdk/index.md
   - 使用指南:
       - 产品与能力: PRODUCT.md
+      - 并发与速度配置: concurrency.md
+      - v3.4.3 正式版: releases/v3.4.3.md
       - v3.4.2 正式版: releases/v3.4.2.md
       - v3.4.1 正式版: releases/v3.4.1.md
       - v3.4.0 正式版: releases/v3.4.0.md

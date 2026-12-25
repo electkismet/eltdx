@@ -155,17 +155,34 @@ pub fn helper_stock_topics<'py>(
     scope: Bound<'py, PyDict>,
 ) -> PyResult<Py<PyAny>> {
     let full = callback(&scope, "normalize_code")?.call1((code,))?;
-    let rows = |method| -> PyResult<Bound<'py, PyAny>> {
+    let client = helper.getattr("_client")?;
+    let query = Py::new(
+        py,
+        StockTopicSourceQuery {
+            helper: helper.clone().unbind(),
+            code: full.clone().unbind(),
+        },
+    )?;
+    let jobs = PyList::empty(py);
+    for method in ["topic_ids", "hot_topics"] {
+        jobs.append((query.clone_ref(py), (method,), PyDict::new(py)))?;
+    }
+    let scheduling = py.import("eltdx.api._scheduling")?;
+    let workers = scheduling.getattr("f10_workers")?.call1((&client,))?;
+    let responses = scheduling
+        .getattr("call_results")?
+        .call1((&client, jobs, false, workers))?;
+    let mut responses = responses.try_iter()?;
+    let mut rows = || -> PyResult<Bound<'py, PyAny>> {
+        let response = responses.next().ok_or_else(|| {
+            pyo3::exceptions::PyRuntimeError::new_err("topic source result is missing")
+        })??;
         let list = builtin(&scope, "list")?;
         let get = builtin(&scope, "getattr")?;
-        let response = helper
-            .getattr("_client")?
-            .getattr("f10")?
-            .call_method1(method, (&full,))?;
         list.call1((get.call1((response, "rows", PyTuple::empty(py)))?,))
     };
-    let ids = rows("topic_ids")?;
-    let hot = rows("hot_topics")?;
+    let ids = rows()?;
+    let hot = rows()?;
     let merged = PyDict::new(py);
     let order = PyList::empty(py);
     for (source, rows) in [(TopicSource::TopicIds, ids), (TopicSource::HotTopics, hot)] {
@@ -229,6 +246,25 @@ pub fn helper_stock_topics<'py>(
     Ok(callback(&scope, "StockTopics")?
         .call((), Some(&kwargs))?
         .unbind())
+}
+
+#[pyclass]
+struct StockTopicSourceQuery {
+    helper: Py<PyAny>,
+    code: Py<PyAny>,
+}
+
+#[pymethods]
+impl StockTopicSourceQuery {
+    fn __call__(&self, py: Python<'_>, method: &str) -> PyResult<Py<PyAny>> {
+        Ok(self
+            .helper
+            .bind(py)
+            .getattr("_client")?
+            .getattr("f10")?
+            .call_method1(method, (self.code.bind(py),))?
+            .unbind())
+    }
 }
 
 #[pyfunction]

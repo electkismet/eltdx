@@ -1,4 +1,5 @@
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 use std::time::Instant;
 
 use eltdx_protocol::commands::minutes::{
@@ -535,34 +536,43 @@ impl MinuteService {
             &self.namespace,
             &requests,
         )?;
+        let context = Arc::new(context);
+        let service = self.clone();
+        let task_metadata = Arc::clone(&metadata);
+        let results = crate::scheduling::map_ordered(
+            &context,
+            self.config.pool_size().min(ids.len()),
+            ids.iter().cloned().zip(requests).collect(),
+            move |index, (id, request), context| {
+                let purpose = if index == 0 {
+                    ChildPurpose::Required
+                } else {
+                    ChildPurpose::Page
+                };
+                let decoded = service.fetch(context, request, purpose)?;
+                let (series, meta) = project_minutes(
+                    context,
+                    &service.config,
+                    &task_metadata,
+                    &id,
+                    mode,
+                    &decoded,
+                    &service.engine,
+                )?;
+                context.record_work(series.points().len(), 0)?;
+                Ok((
+                    BatchItem::new(index, id, BatchItemState::Present(series)),
+                    meta,
+                ))
+            },
+        )?;
         let mut items = Vec::new();
         let mut metas = Vec::new();
-        items.try_reserve(ids.len()).map_err(allocation_error)?;
-        metas.try_reserve(ids.len()).map_err(allocation_error)?;
-        for (index, (id, request)) in ids.iter().zip(requests).enumerate() {
-            context.check_boundary(TimeoutPhase::Admission)?;
-            let purpose = if index == 0 {
-                ChildPurpose::Required
-            } else {
-                ChildPurpose::Page
-            };
-            let decoded = self.fetch(&context, request, purpose)?;
-            let (series, meta) = project_minutes(
-                &context,
-                &self.config,
-                &metadata,
-                id,
-                mode,
-                &decoded,
-                &self.engine,
-            )?;
-            context.record_work(series.points().len(), 0)?;
+        items.try_reserve(results.len()).map_err(allocation_error)?;
+        metas.try_reserve(results.len()).map_err(allocation_error)?;
+        for (item, meta) in results {
             metas.push(meta);
-            items.push(BatchItem::new(
-                index,
-                id.clone(),
-                BatchItemState::Present(series),
-            ));
+            items.push(item);
         }
         let meta = aggregate_meta(&context, &metas, Some(metadata.version()))?;
         context.check_boundary(TimeoutPhase::Aggregate)?;

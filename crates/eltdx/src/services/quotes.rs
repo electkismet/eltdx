@@ -21,6 +21,7 @@ use crate::metadata::MetadataSnapshot;
 use crate::operation::{
     ChildPurpose, OperationContext, OperationOptions, RecoveryLimit, WorkLimits,
 };
+use crate::scheduling::map_ordered;
 use crate::types::quotes::{
     cny_hundredths, parse_identity, percentage_points, price_from_quote_delta, price_from_raw,
     quote_quantity, unknown_amount, unknown_ratio,
@@ -414,16 +415,66 @@ impl QuoteService {
         codes: &[NormalizedCode],
         chunk_size: usize,
     ) -> Result<RawSnapshotBatch> {
-        self.retrieve_snapshot_rows(context, codes, chunk_size, |part, purpose, recovery| {
-            context.check_boundary(TimeoutPhase::Admission)?;
-            let request = CommandRequest::Snapshots(
-                SnapshotsRequest::new(part.to_vec()).map_err(Error::from_protocol)?,
-            );
-            let raw =
-                self.executor
-                    .execute_raw(&self.engine, context, request, purpose, recovery)?;
-            self.executor.decode_received(context, raw)
-        })
+        if chunk_size == 0 {
+            return Err(Error::new(
+                ErrorKind::InvalidArgument,
+                "snapshot chunk size must be positive",
+            ));
+        }
+        let chunks = codes.chunks(chunk_size).map(<[_]>::to_vec).collect();
+        let service = self.clone();
+        let shared_context = Arc::new(context.clone());
+        let batches = map_ordered(
+            &shared_context,
+            self.config.pool_size(),
+            chunks,
+            move |chunk_index, chunk, context| {
+                service.retrieve_snapshot_rows(
+                    context,
+                    &chunk,
+                    chunk_size,
+                    |part, purpose, recovery| {
+                        context.check_boundary(TimeoutPhase::Admission)?;
+                        let purpose = if chunk_index != 0 && purpose == ChildPurpose::Required {
+                            ChildPurpose::Page
+                        } else {
+                            purpose
+                        };
+                        let request = CommandRequest::Snapshots(
+                            SnapshotsRequest::new(part.to_vec()).map_err(Error::from_protocol)?,
+                        );
+                        let raw = service.executor.execute_raw(
+                            &service.engine,
+                            context,
+                            request,
+                            purpose,
+                            recovery,
+                        )?;
+                        service.executor.decode_received(context, raw)
+                    },
+                )
+            },
+        )?;
+        let mut output = RawSnapshotBatch {
+            slots: Vec::new(),
+            replies: Vec::new(),
+            recovered: false,
+        };
+        output
+            .slots
+            .try_reserve(codes.len())
+            .map_err(allocation_error)?;
+        for batch in batches {
+            context.check_boundary(TimeoutPhase::Aggregate)?;
+            output.slots.extend(batch.slots);
+            output
+                .replies
+                .try_reserve(batch.replies.len())
+                .map_err(allocation_error)?;
+            output.replies.extend(batch.replies);
+            output.recovered |= batch.recovered;
+        }
+        Ok(output)
     }
 
     /// Freeze precision for the entire composition before any child decodes.
@@ -565,49 +616,64 @@ impl QuoteService {
             &self.namespace,
             &requests,
         )?;
+        let service = self.clone();
+        let requested = ids.to_vec();
+        let shared_context = Arc::new(context.clone());
+        let replies = map_ordered(
+            &shared_context,
+            self.config.pool_size(),
+            requests,
+            move |chunk_index, request, context| {
+                let purpose = if chunk_index == 0 {
+                    ChildPurpose::Required
+                } else {
+                    ChildPurpose::Page
+                };
+                let decoded = fetch_quote_reply(context, request, purpose, |request, purpose| {
+                    service.executor.execute_decoded(
+                        &service.engine,
+                        context,
+                        &service.config,
+                        &service.namespace,
+                        request,
+                        purpose,
+                        None,
+                    )
+                })?;
+                let CommandResponse::LegacyQuotes(rows) = &decoded.response else {
+                    return Err(wrong_response("legacy quotes"));
+                };
+                let start = chunk_index * LEGACY_CHUNK_SIZE;
+                let end = (start + LEGACY_CHUNK_SIZE).min(requested.len());
+                let order = if allow_missing {
+                    sparse_occurrence_order(
+                        &requested[start..end],
+                        rows.iter()
+                            .map(|row| identity_from_market(row.market, &row.code)),
+                    )?
+                } else {
+                    occurrence_order(
+                        &requested[start..end],
+                        rows.iter()
+                            .map(|row| identity_from_market(row.market, &row.code)),
+                    )?
+                    .into_iter()
+                    .map(Some)
+                    .collect()
+                };
+                context.record_work(rows.len(), 0)?;
+                Ok((decoded, order))
+            },
+        )?;
         let mut items = Vec::new();
         items.try_reserve(ids.len()).map_err(allocation_error)?;
         let mut metas = Vec::new();
-        metas
-            .try_reserve(requests.len())
-            .map_err(allocation_error)?;
-        for (chunk_index, request) in requests.into_iter().enumerate() {
+        metas.try_reserve(replies.len()).map_err(allocation_error)?;
+        for (chunk_index, (decoded, order)) in replies.into_iter().enumerate() {
+            context.check_boundary(TimeoutPhase::Aggregate)?;
             let start = chunk_index * LEGACY_CHUNK_SIZE;
-            let end = (start + LEGACY_CHUNK_SIZE).min(ids.len());
-            let purpose = if chunk_index == 0 {
-                ChildPurpose::Required
-            } else {
-                ChildPurpose::Page
-            };
-            let decoded = fetch_quote_reply(context, request, purpose, |request, purpose| {
-                self.executor.execute_decoded(
-                    &self.engine,
-                    context,
-                    &self.config,
-                    &self.namespace,
-                    request,
-                    purpose,
-                    None,
-                )
-            })?;
             let CommandResponse::LegacyQuotes(rows) = &decoded.response else {
                 return Err(wrong_response("legacy quotes"));
-            };
-            let order = if allow_missing {
-                sparse_occurrence_order(
-                    &ids[start..end],
-                    rows.iter()
-                        .map(|row| identity_from_market(row.market, &row.code)),
-                )?
-            } else {
-                occurrence_order(
-                    &ids[start..end],
-                    rows.iter()
-                        .map(|row| identity_from_market(row.market, &row.code)),
-                )?
-                .into_iter()
-                .map(Some)
-                .collect()
             };
             for (position, row_index) in order.into_iter().enumerate() {
                 let id = ids[start + position].clone();
@@ -627,7 +693,6 @@ impl QuoteService {
                 };
                 items.push(BatchItem::new(start + position, id, state));
             }
-            context.record_work(rows.len(), 0)?;
             metas.push(result_meta(
                 context,
                 &self.config,

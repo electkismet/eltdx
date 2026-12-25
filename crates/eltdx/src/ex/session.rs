@@ -1,5 +1,5 @@
 //! One owner-controlled socket and one complete request/reply lease. The stored
-//! socket is nonblocking std I/O between calls, so no reactor outlives its job.
+//! socket is nonblocking std I/O between calls.
 use super::frame::RangeSequence;
 use super::hosts::{DiagnosticSnapshot, HostProbe};
 use crate::operation::OperationContext;
@@ -33,6 +33,7 @@ pub(crate) struct Session {
     pub profile: Arc<dyn super::profile::SetupProfile>,
     next_generation: AtomicU64,
     gate: Arc<Gate>,
+    worker: Arc<super::worker::Worker>,
 }
 impl Session {
     pub fn new(candidates: Vec<SocketAddr>) -> Arc<Self> {
@@ -56,6 +57,7 @@ impl Session {
             profile,
             next_generation: AtomicU64::new(1),
             gate: Arc::new(Gate::default()),
+            worker: super::worker::Worker::new(),
         })
     }
     pub fn lease(self: &Arc<Self>, context: &OperationContext) -> Result<Lease> {
@@ -91,6 +93,8 @@ impl Session {
         if !registered {
             let task: Arc<dyn OwnerTaskGroup> = self.clone();
             context.owner().register_task_group(task)?;
+            let worker: Arc<dyn OwnerTaskGroup> = self.worker.clone();
+            context.owner().register_task_group(worker)?;
             self.state.lock().map_err(|_| poisoned())?.registered = true;
         }
         context.check_boundary(TimeoutPhase::Queue)?;
@@ -238,6 +242,7 @@ impl Session {
 impl OwnerTaskGroup for Session {
     fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
+        self.worker.stop();
         // Drop must only signal. Contended state is retired by close_until or
         // the registered in-flight job; it never blocks the owner's Drop.
         if let Ok(mut state) = self.state.try_lock() {
@@ -251,7 +256,8 @@ impl OwnerTaskGroup for Session {
             match self.state.try_lock() {
                 Ok(mut state) => {
                     state.connection.take();
-                    return Ok(());
+                    drop(state);
+                    return self.worker.close_until(deadline);
                 }
                 Err(TryLockError::Poisoned(_)) => return Err(poisoned()),
                 Err(TryLockError::WouldBlock) => {
@@ -298,6 +304,7 @@ impl Lease {
     pub fn worker_slot(&self) -> WorkerSlot {
         WorkerSlot {
             _slot: Arc::clone(&self._slot),
+            worker: Arc::clone(&self.session.worker),
         }
     }
     pub fn accept(mut self) {
@@ -314,6 +321,7 @@ impl Drop for Lease {
 #[derive(Debug)]
 pub(crate) struct WorkerSlot {
     _slot: Arc<Slot>,
+    pub(crate) worker: Arc<super::worker::Worker>,
 }
 pub(crate) fn poisoned() -> Error {
     Error::new(ErrorKind::Internal, "extension session state unavailable")

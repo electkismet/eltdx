@@ -224,15 +224,27 @@ impl HelperService {
             changes.meta().clone(),
             finance.meta.clone(),
         ];
-        for id in &selected.ids {
-            context.check_boundary(TimeoutPhase::Admission)?;
-            if bars_by_id.contains_key(id) {
-                continue;
-            }
-            let series = service.collect_with_parent_context(&context, id, &KlineQuery::new())?;
+        let mut seen = std::collections::HashSet::new();
+        let targets = selected
+            .ids
+            .iter()
+            .filter(|id| seen.insert((*id).clone()))
+            .cloned()
+            .collect();
+        let series = crate::scheduling::map_ordered(
+            &std::sync::Arc::new(context.clone()),
+            self.config.pool_size(),
+            targets,
+            move |_, id: SecurityId, context| {
+                let series =
+                    service.collect_with_parent_context(context, &id, &KlineQuery::new())?;
+                Ok((id, series))
+            },
+        )?;
+        for (id, series) in series {
             metas.try_reserve(1).map_err(allocation_error)?;
             metas.push(series.meta().clone());
-            bars_by_id.insert(id.clone(), series);
+            bars_by_id.insert(id, series);
         }
         let version = context.metadata()?.map(|snapshot| snapshot.version());
         let mut rows = Vec::new();

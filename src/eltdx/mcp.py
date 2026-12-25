@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
+import asyncio
 import math
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import wraps
 from pathlib import Path
 from threading import Condition, RLock
 from typing import Any, TypeVar
@@ -17,6 +22,12 @@ from .client import TdxClient
 from .f10 import F10Client, F10Response
 from .f10.fields import describe_field_notes, describe_fields
 from .hosts import normalize_host
+from .http_server import (
+    _BlockingCalls,
+    _DEFAULT_MAX_CONCURRENT_REQUESTS,
+    _REQUEST_CANCELLATION,
+    _wait_for_worker,
+)
 from .protocol.constants import (
     DEFAULT_CAPITAL_CHANGE_BATCH_SIZE,
     MAX_CAPITAL_CHANGE_CODES,
@@ -31,6 +42,7 @@ _MAX_KLINE_COUNT = MAX_KLINE_PAGE_SIZE
 _MAX_TRADE_COUNT = MAX_TRADE_PAGE_SIZE
 _MAX_CLIENTS = 16
 _MCP_POOL_SIZE = 4
+_MACRO_SLOTS = threading.BoundedSemaphore(_MCP_POOL_SIZE)
 
 _DOC_PATHS = {
     "overview": "index.md",
@@ -562,32 +574,113 @@ def stock_analysis(code: str, *, section: str = "industry_rank", timeout: float 
     return _call_f10(sections[section], timeout=timeout)
 
 
+def _run_macro(operation, *, timeout: float, lifetime: float, name: str):
+    from eltdx.ex.mac_client import MAC_EX_HOSTS, MacExClient
+
+    if not _MACRO_SLOTS.acquire(blocking=False):
+        raise RuntimeError("maximum concurrent macro requests reached")
+    stopped = threading.Event()
+    cancellation = _REQUEST_CANCELLATION.get()
+    outcome: Future = Future()
+
+    class MacroClient(MacExClient):
+        def connect(self):
+            if stopped.is_set():
+                raise TimeoutError(f"{name} cancelled")
+            super().connect()
+            if stopped.is_set():
+                raise TimeoutError(f"{name} cancelled")
+
+        def _execute(self, command):
+            if stopped.is_set():
+                raise TimeoutError(f"{name} cancelled")
+            value = super()._execute(command)
+            if stopped.is_set():
+                raise TimeoutError(f"{name} cancelled")
+            return value
+
+    try:
+        client = MacroClient(MAC_EX_HOSTS[0], 7727, timeout)
+    except BaseException:
+        _MACRO_SLOTS.release()
+        raise
+    cleanup_lock = threading.Lock()
+
+    def close():
+        with cleanup_lock:
+            client.close()
+
+    def work():
+        try:
+            try:
+                client.connect()
+                value = operation(client)
+            except BaseException as operation_error:
+                try:
+                    close()
+                except BaseException as cleanup_error:
+                    raise RuntimeError(
+                        f"{name} failed ({operation_error}) and cleanup failed"
+                    ) from cleanup_error
+                raise
+            close()
+            outcome.set_result(value)
+        except BaseException as error:
+            outcome.set_exception(error)
+        finally:
+            _MACRO_SLOTS.release()
+
+    worker = threading.Thread(target=work, name=f"eltdx-{name}", daemon=False)
+    deadline = time.monotonic() + lifetime
+    try:
+        worker.start()
+    except BaseException:
+        _MACRO_SLOTS.release()
+        close()
+        raise
+    while worker.is_alive():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or (cancellation is not None and cancellation.is_set()):
+            stopped.set()
+            cleanup_error = None
+            try:
+                close()
+            except BaseException as error:
+                cleanup_error = error
+            worker.join(min(timeout, 5.0) + 1.0)
+            if worker.is_alive():
+                raise RuntimeError(
+                    f"{name} cleanup did not confirm worker exit"
+                ) from cleanup_error
+            if cleanup_error is not None:
+                raise RuntimeError(
+                    f"{name} cancellation cleanup failed"
+                ) from cleanup_error
+            raise TimeoutError(
+                f"{name} timed out or was cancelled"
+            ) from outcome.exception()
+        worker.join(min(remaining, 0.05))
+    return outcome.result()
+
+
 def macro_indicators(timeout: float = 10.0) -> dict[str, Any]:
     """List all macro indicators (market 38, 217 items, 9 categories)."""
 
-    result: dict[str, Any] = {}
+    timeout = _validate_timeout(timeout)
 
-    def work() -> None:
-        from eltdx.ex.mac_client import MAC_EX_HOSTS, MacExClient
-
-        client = MacExClient(MAC_EX_HOSTS[0], 7727, timeout)
-        client.connect()
-        try:
-            items = client.macro_indicators()
-            result["count"] = len(items)
-            result["indicators"] = [
+    def work(client):
+        items = client.macro_indicators()
+        return {
+            "count": len(items),
+            "indicators": [
                 {"code": item.name, "category": item.name.partition("_")[0]}
                 for item in items
-            ]
-        finally:
-            client.close()
+            ],
+        }
 
-    thread = threading.Thread(target=work, daemon=True)
-    thread.start()
-    thread.join(timeout + 10)
-    if thread.is_alive() or "count" not in result:
-        raise TimeoutError("macro_indicators timed out")
-    return result
+    return _run_macro(
+        work, timeout=timeout, lifetime=timeout + 10, name="macro_indicators"
+    )
 
 
 def macro_data(
@@ -614,48 +707,41 @@ def macro_data(
     }
     if period not in period_map:
         raise ValueError(f"unknown period: {period!r}; expected one of: {', '.join(sorted(period_map))}")
-    code_list = [c.strip() for c in codes.split(",") if c.strip()]
+    timeout = _validate_timeout(timeout)
+    code_list = [code.strip() for code in codes.split(",") if code.strip()]
     if not code_list:
         raise ValueError("codes 不能为空")
+    _validate_codes(code_list)
     result: dict[str, Any] = {"quotes": []}
 
-    def work() -> None:
-        from eltdx.ex.mac_client import MAC_EX_HOSTS, MacExClient
+    def work(client):
+        for quote in client.macro_quotes(code_list):
+            result["quotes"].append(
+                {
+                    "code": quote.code,
+                    "name": quote.name,
+                    "latest": quote.fields.get("close"),
+                    "previous": quote.fields.get("pre_close"),
+                }
+            )
+        if history:
+            result["history"] = {}
+            for code in code_list:
+                bars = client.macro_kline(code, period_map[period])
+                result["history"][code] = [
+                    {"date": bar.datetime.date().isoformat(), "value": bar.close}
+                    for bar in bars
+                ]
+        if not result["quotes"]:
+            raise ValueError(f"未取到任何宏观指标: {codes!r}")
+        return result
 
-        client = MacExClient(MAC_EX_HOSTS[0], 7727, timeout)
-        client.connect()
-        try:
-            for quote in client.macro_quotes(code_list):
-                result["quotes"].append(
-                    {
-                        "code": quote.code,
-                        "name": quote.name,
-                        "latest": quote.fields.get("close"),
-                        "previous": quote.fields.get("pre_close"),
-                    }
-                )
-            if history:
-                result["history"] = {}
-                for code in code_list:
-                    try:
-                        bars = client.macro_kline(code, period_map[period])
-                        result["history"][code] = [
-                            {"date": bar.datetime.date().isoformat(), "value": bar.close}
-                            for bar in bars
-                        ]
-                    except Exception:  # noqa: BLE001
-                        result["history"][code] = []
-        finally:
-            client.close()
-
-    thread = threading.Thread(target=work, daemon=True)
-    thread.start()
-    thread.join(timeout * (len(code_list) + 2))
-    if thread.is_alive():
-        raise TimeoutError("macro_data timed out")
-    if not result["quotes"]:
-        raise ValueError(f"未取到任何宏观指标: {codes!r}")
-    return result
+    return _run_macro(
+        work,
+        timeout=timeout,
+        lifetime=timeout * (len(code_list) + 2),
+        name="macro_data",
+    )
 
 
 def limit_up_down_list(
@@ -774,7 +860,14 @@ class _ClientEntry:
 class _ClientRegistry:
     """Own and reuse TdxClient instances for one MCP server lifespan."""
 
-    def __init__(self) -> None:
+    def __init__(self, pool_size: int = _MCP_POOL_SIZE) -> None:
+        if (
+            isinstance(pool_size, bool)
+            or not isinstance(pool_size, int)
+            or pool_size <= 0
+        ):
+            raise ValueError("pool_size must be a positive integer")
+        self._pool_size = pool_size
         self._clients: OrderedDict[tuple[str | None, float], _ClientEntry] = (
             OrderedDict()
         )
@@ -878,7 +971,7 @@ class _ClientRegistry:
                 client = TdxClient(
                     host=host,
                     timeout=timeout,
-                    pool_size=_MCP_POOL_SIZE,
+                    pool_size=self._pool_size,
                     heartbeat_interval=None,
                 )
             except BaseException:
@@ -1557,7 +1650,11 @@ class _McpTools:
         return macro_data(codes, period=period, history=history, timeout=timeout)
 
 
-def create_mcp_server():
+def create_mcp_server(
+    *,
+    max_concurrent_requests: int = _DEFAULT_MAX_CONCURRENT_REQUESTS,
+    pool_size: int = _MCP_POOL_SIZE,
+):
     """Create the MCP SDK 2 server."""
 
     try:
@@ -1567,15 +1664,38 @@ def create_mcp_server():
             "MCP support requires MCP Python SDK 2. Install with: pip install 'eltdx[mcp]'"
         ) from exc
 
-    clients = _ClientRegistry()
+    clients = _ClientRegistry(pool_size=pool_size)
     tools = _McpTools(clients)
+    calls = _BlockingCalls(max_concurrent_requests)
+    control = ThreadPoolExecutor(max_workers=1, thread_name_prefix="eltdx-mcp-control")
 
     @asynccontextmanager
     async def lifespan(_server):
         try:
             yield clients
         finally:
-            clients.close()
+            try:
+                await calls.close()
+            finally:
+                try:
+                    await _wait_for_worker(
+                        asyncio.get_running_loop().run_in_executor(
+                            control, clients.close
+                        )
+                    )
+                finally:
+                    control.shutdown(wait=True)
+
+    def admitted(function):
+        @wraps(function)
+        async def invoke(*args, **kwargs):
+            return await calls.run(function, *args, **kwargs)
+
+        return invoke
+
+    @wraps(tools.docs_index)
+    async def read_index():
+        return tools.docs_index()
 
     server = MCPServer(
         "eltdx",
@@ -1628,7 +1748,9 @@ def create_mcp_server():
         ("eltdx_docs_index", tools.docs_index),
     )
     for name, function in registrations:
-        server.tool(name=name)(function)
+        server.tool(name=name)(
+            read_index if name == "eltdx_docs_index" else admitted(function)
+        )
 
     for name, relative_path in _DOC_PATHS.items():
         server.resource(
@@ -1637,15 +1759,31 @@ def create_mcp_server():
             title=f"eltdx {name} documentation",
             description=f"Bundled eltdx {name} documentation.",
             mime_type="text/markdown",
-        )(_doc_reader(relative_path))
+        )(admitted(_doc_reader(relative_path)))
 
     return server
 
 
-def main() -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     """Run the MCP server over stdio."""
 
-    create_mcp_server().run("stdio")
+    parser = argparse.ArgumentParser(description="Run the eltdx MCP stdio server")
+    parser.add_argument(
+        "--pool-size",
+        type=int,
+        default=_MCP_POOL_SIZE,
+        help="SDK connections per cached market-data client (default 4)",
+    )
+    parser.add_argument(
+        "--max-concurrent-requests",
+        type=int,
+        default=_DEFAULT_MAX_CONCURRENT_REQUESTS,
+        help="maximum admitted blocking tool/resource calls (default 4)",
+    )
+    args = parser.parse_args(argv)
+    create_mcp_server(
+        max_concurrent_requests=args.max_concurrent_requests, pool_size=args.pool_size
+    ).run("stdio")
     return 0
 
 

@@ -10,8 +10,9 @@ use eltdx::{
 };
 use eltdx_protocol::frame::RequestFrame;
 use hq_server::Server;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::Duration;
 
 fn id() -> SecurityId {
@@ -127,14 +128,28 @@ fn empty_first_security_cannot_suppress_another_securitys_alternate_source(
 #[test]
 fn per_code_three_batch_twenty_four_and_duplicate_occurrence_scopes_are_bounded(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    for duplicate in [false, true] {
+    for (duplicate, pool_size, extra_budget) in [
+        (false, 1, 32),
+        (true, 1, 32),
+        (false, 4, 32),
+        (true, 4, 32),
+        (false, 4, 24),
+        (true, 4, 3),
+    ] {
         let probes = Arc::new(AtomicUsize::new(0));
+        let scopes = Arc::new(Mutex::new(HashMap::<Vec<u8>, usize>::new()));
         let primary = Server::start(|request| money(request, false))?;
         let mut alternates = Vec::new();
         for _ in 0..3 {
             let observed = Arc::clone(&probes);
+            let observed_scopes = Arc::clone(&scopes);
             alternates.push(Server::start(move |request| {
                 observed.fetch_add(1, Ordering::SeqCst);
+                *observed_scopes
+                    .lock()
+                    .unwrap()
+                    .entry(request.data[..8].to_vec())
+                    .or_default() += 1;
                 money(request, false)
             })?);
         }
@@ -142,6 +157,8 @@ fn per_code_three_batch_twenty_four_and_duplicate_occurrence_scopes_are_bounded(
         endpoints.extend(alternates.iter().map(|server| server.address));
         let client = TdxClient::builder()
             .money_flow_endpoints(endpoints)
+            .pool_size(pool_size)
+            .extra_attempt_budget(extra_budget)
             .heartbeat_interval(None)
             .request_timeout(Duration::from_secs(30))
             .build()?;
@@ -160,6 +177,7 @@ fn per_code_three_batch_twenty_four_and_duplicate_occurrence_scopes_are_bounded(
             probes.load(Ordering::SeqCst),
             if duplicate { 3 } else { 24 }
         );
+        assert!(scopes.lock().unwrap().values().all(|count| *count <= 3));
         assert!(batch.items().iter().all(|item| matches!(item.state(), BatchItemState::Present(flow) if flow.records().is_empty())));
         client.close()?;
         primary.finish()?;
@@ -199,6 +217,39 @@ fn global_extra_budget_is_tighter_than_domain_probe_caps() -> Result<(), Box<dyn
     primary.finish()?;
     second.finish()?;
     third.finish()?;
+    Ok(())
+}
+
+#[test]
+fn concurrent_batch_shares_the_global_extra_budget() -> Result<(), Box<dyn std::error::Error>> {
+    let primary = Server::start(|request| money(request, false))?;
+    let probes = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&probes);
+    let alternate = Server::start(move |request| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        money(request, false)
+    })?;
+    let client = TdxClient::builder()
+        .money_flow_endpoints(vec![primary.address, alternate.address])
+        .pool_size(4)
+        .heartbeat_interval(None)
+        .extra_attempt_budget(1)
+        .build()?;
+    let ids = (0..4)
+        .map(|index| format!("sh{:06}", 600_000 + index).parse())
+        .collect::<eltdx::Result<Vec<_>>>()?;
+    assert_eq!(
+        client
+            .money_flow()
+            .daily_many(&ids, &OperationOptions::default())
+            .unwrap_err()
+            .kind(),
+        ErrorKind::LimitExceeded
+    );
+    assert_eq!(probes.load(Ordering::SeqCst), 1);
+    client.close()?;
+    primary.finish()?;
+    alternate.finish()?;
     Ok(())
 }
 
@@ -404,5 +455,209 @@ fn probe_admission_is_cancelable_while_another_operation_is_active(
     task.join().unwrap()?;
     client.close()?;
     server.finish()?;
+    Ok(())
+}
+
+#[test]
+fn concurrent_daily_and_batch_calls_share_the_primary_pool(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (entered, received) = mpsc::channel();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let release = Arc::clone(&gate);
+    let server = Server::start(move |request| {
+        entered.send(()).unwrap();
+        let released = release.0.lock().unwrap();
+        let _guard = release
+            .1
+            .wait_timeout_while(released, Duration::from_secs(5), |released| !*released)
+            .unwrap();
+        money(request, true)
+    })?;
+    let client = TdxClient::builder()
+        .money_flow_endpoints(vec![server.address])
+        .pool_size(2)
+        .heartbeat_interval(None)
+        .build()?;
+    let service = client.money_flow();
+    let daily = std::thread::spawn(move || service.daily(&id(), &OperationOptions::default()));
+    received.recv_timeout(Duration::from_secs(2))?;
+    let service = client.money_flow();
+    let batch =
+        std::thread::spawn(move || service.daily_many(&[id()], &OperationOptions::default()));
+    let overlap = received.recv_timeout(Duration::from_secs(2));
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    daily.join().unwrap()?;
+    assert_eq!(batch.join().unwrap()?.len(), 1);
+    client.close()?;
+    server.finish()?;
+    assert!(overlap.is_ok(), "daily_many waited for the daily operation");
+    Ok(())
+}
+
+#[test]
+fn concurrent_batch_keeps_order_and_one_metadata_snapshot() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (entered, received) = mpsc::channel();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let release = Arc::clone(&gate);
+    let server = Server::start(move |request| {
+        entered.send(()).unwrap();
+        let released = release.0.lock().unwrap();
+        let _guard = release
+            .1
+            .wait_timeout_while(released, Duration::from_secs(5), |released| !*released)
+            .unwrap();
+        money(request, true)
+    })?;
+    let client = TdxClient::builder()
+        .money_flow_endpoints(vec![server.address])
+        .pool_size(3)
+        .heartbeat_interval(None)
+        .build()?;
+    let ids = [
+        "sh600002".parse()?,
+        id(),
+        "sh600002".parse()?,
+        "sh600001".parse()?,
+    ];
+    let inputs = ids.clone();
+    let service = client.money_flow();
+    let worker =
+        std::thread::spawn(move || service.daily_many(&inputs, &OperationOptions::default()));
+    let admitted = (0..3)
+        .map(|_| received.recv_timeout(Duration::from_secs(2)))
+        .collect::<Result<Vec<_>, _>>();
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    let batch = worker.join().unwrap()?;
+    let mut versions = Vec::new();
+    for (index, item) in batch.items().iter().enumerate() {
+        assert_eq!(item.input_index(), index);
+        match item.state() {
+            BatchItemState::Present(flow) => {
+                assert_eq!(flow.id(), &ids[index]);
+                assert_eq!(flow.records().len(), 1);
+                versions.push(flow.meta().source().metadata_version());
+            }
+            _ => panic!("batch entry must contain money-flow records"),
+        }
+    }
+    assert!(versions.iter().all(|version| *version == versions[0]));
+    client.close()?;
+    server.finish()?;
+    assert!(admitted.is_ok(), "daily_many did not fill the primary pool");
+    Ok(())
+}
+
+#[test]
+fn active_probe_allows_primary_calls_and_cancelable_endpoint_waits(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let primary = Server::start(|request| money(request, &request.data[2..8] == b"600001"))?;
+    let (entered, received) = mpsc::channel();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let release = Arc::clone(&gate);
+    let alternate = Server::start(move |request| {
+        entered.send(()).unwrap();
+        let released = release.0.lock().unwrap();
+        let _guard = release
+            .1
+            .wait_timeout_while(released, Duration::from_secs(5), |released| !*released)
+            .unwrap();
+        money(request, true)
+    })?;
+    let client = TdxClient::builder()
+        .money_flow_endpoints(vec![primary.address, alternate.address])
+        .heartbeat_interval(None)
+        .build()?;
+    let service = client.money_flow();
+    let worker = std::thread::spawn(move || service.daily(&id(), &OperationOptions::default()));
+    received.recv_timeout(Duration::from_secs(2))?;
+    let primary_result = client.money_flow().daily(
+        &"sh600001".parse()?,
+        &OperationOptions::default().with_timeout(Duration::from_secs(1)),
+    );
+    let token = CancellationToken::default();
+    let canceller = token.clone();
+    let cancel = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(10));
+        canceller.cancel();
+    });
+    let waiting = client
+        .money_flow()
+        .daily(&id(), &OperationOptions::default().with_cancellation(token));
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    cancel.join().unwrap();
+    let probed = worker.join().unwrap()?;
+    assert_eq!(primary_result?.records().len(), 1);
+    assert_eq!(waiting.unwrap_err().kind(), ErrorKind::Cancelled);
+    assert_eq!(probed.records().len(), 1);
+    assert_eq!(alternate.connection_count(), 1);
+    assert_eq!(
+        client
+            .money_flow()
+            .daily(&id(), &OperationOptions::default())?
+            .records()
+            .len(),
+        1
+    );
+    assert_eq!(alternate.connection_count(), 2);
+    client.close()?;
+    primary.finish()?;
+    alternate.finish()?;
+    Ok(())
+}
+
+#[test]
+fn distinct_probe_endpoints_run_concurrently() -> Result<(), Box<dyn std::error::Error>> {
+    let primary = Server::start(|request| money(request, false))?;
+    let (entered, received) = mpsc::channel();
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let mut alternates = Vec::new();
+    for endpoint in 0..2 {
+        let entered = entered.clone();
+        let release = Arc::clone(&gate);
+        alternates.push(Server::start(move |request| {
+            entered.send(endpoint).unwrap();
+            let released = release.0.lock().unwrap();
+            let _guard = release
+                .1
+                .wait_timeout_while(released, Duration::from_secs(5), |released| !*released)
+                .unwrap();
+            money(request, true)
+        })?);
+    }
+    let client = TdxClient::builder()
+        .money_flow_endpoints(vec![
+            primary.address,
+            alternates[0].address,
+            alternates[1].address,
+        ])
+        .pool_size(2)
+        .heartbeat_interval(None)
+        .build()?;
+    let service = client.money_flow();
+    let worker = std::thread::spawn(move || {
+        service.daily_many(&[id(), "sh600001".parse()?], &OperationOptions::default())
+    });
+    let overlap = (0..2)
+        .map(|_| received.recv_timeout(Duration::from_secs(2)))
+        .collect::<Result<Vec<_>, _>>();
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    let batch = worker.join().unwrap()?;
+    assert_eq!(batch.len(), 2);
+    assert!(batch.items().iter().all(|item| {
+        matches!(item.state(), BatchItemState::Present(flow) if flow.records().len() == 1)
+    }));
+    client.close()?;
+    primary.finish()?;
+    for alternate in alternates {
+        alternate.finish()?;
+    }
+    let mut endpoints = overlap?;
+    endpoints.sort_unstable();
+    assert_eq!(endpoints, [0, 1]);
     Ok(())
 }

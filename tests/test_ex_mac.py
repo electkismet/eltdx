@@ -251,9 +251,9 @@ def test_mac_ex_goods_kline_batch_order_hosts_parameters_and_reuse(batch_worker)
     assert len(batch_worker.created) == 3
     assert len(batch_worker.closed) == 2
     assert client not in batch_worker.closed
-    assert {(host, code) for host, _, code, _ in batch_worker.calls} == {
-        ("h1", "A"), ("h1", "C"), ("h2", "B"),
-    }
+    assert [worker._host for worker in batch_worker.created[1:]] == ["h1", "h2"]
+    assert {code for _, _, code, _ in batch_worker.calls} == {"A", "B", "C"}
+    assert all(host in {"h1", "h2"} for host, _, _, _ in batch_worker.calls)
     assert all(kwargs == dict(period=Period.DAILY, start=10, count=20, adjust=Adjust.NONE)
                for _, _, _, kwargs in batch_worker.calls)
 
@@ -267,7 +267,7 @@ def test_mac_ex_goods_kline_batch_honors_hosts_for_small_batches(batch_worker, i
     assert len(batch_worker.closed) == 1
 
 
-def test_mac_ex_goods_kline_batch_collects_failures_and_continues_same_bucket(batch_worker):
+def test_mac_ex_goods_kline_batch_collects_failures_and_continues_same_connection(batch_worker):
     client = batch_worker(host="fake", hosts=["fake"])
     result = client.goods_kline_batch(
         [(30, "BAD"), (30, "GOOD")], max_workers=1, on_error="collect",
@@ -315,3 +315,33 @@ def test_mac_ex_goods_kline_batch_is_actually_concurrent(batch_worker, monkeypat
     client = batch_worker(host="fake", hosts=["fake"])
     result = client.goods_kline_batch([(30, "A"), (30, "B")], max_workers=2)
     assert result == {(30, "A"): ["A"], (30, "B"): ["B"]}
+
+
+def test_mac_ex_goods_kline_batch_assigns_pending_items_to_available_connection(batch_worker, monkeypatch):
+    from threading import Event
+
+    slow_started = Event()
+    pending_finished = Event()
+    assignments = []
+
+    def fetch(self, market, code, **kwargs):
+        assignments.append((self, code))
+        if code == "SLOW":
+            slow_started.set()
+            assert pending_finished.wait(2)
+        else:
+            assert slow_started.wait(2)
+            if code == "LAST":
+                pending_finished.set()
+        return [code]
+
+    monkeypatch.setattr(batch_worker, "goods_kline", fetch)
+    client = batch_worker(host="fake", hosts=["fake"])
+    result = client.goods_kline_batch(
+        [(30, "SLOW"), (30, "FAST"), (30, "NEXT"), (30, "LAST"), (30, "FAST")],
+        max_workers=2,
+    )
+    assert list(result) == [(30, "SLOW"), (30, "FAST"), (30, "NEXT"), (30, "LAST")]
+    assert len({id(worker) for worker, code in assignments if code != "SLOW"}) == 1
+    assert len(assignments) == 4
+    assert len(batch_worker.closed) == 2

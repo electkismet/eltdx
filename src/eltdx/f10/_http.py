@@ -8,10 +8,17 @@ from urllib.request import HTTPHandler, HTTPSHandler, build_opener
 
 
 def _connect_ipv4_first(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None):
+    return _connect(address, timeout, source_address, prefer_ipv4=True)
+
+
+def _connect(
+    address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None,
+    *, prefer_ipv4, register_socket=None,
+):
     host, port = address
     records = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
-    # Stable ordering preserves the resolver's order within each address family.
-    records = sorted(records, key=lambda row: row[0] != socket.AF_INET)
+    if prefer_ipv4:
+        records = sorted(records, key=lambda row: row[0] != socket.AF_INET)
     last_error = None
     for family, socktype, proto, _, sockaddr in records:
         sock = None
@@ -21,6 +28,8 @@ def _connect_ipv4_first(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_
                 sock.settimeout(timeout)
             if source_address:
                 sock.bind(source_address)
+            if register_socket is not None:
+                register_socket(sock)
             sock.connect(sockaddr)
             return sock
         except OSError as exc:

@@ -12,6 +12,94 @@ from eltdx.f10 import parse_tqlex_response
 from eltdx.f10.fields import describe_field_notes, describe_fields, field_labels_for
 
 
+def test_f10_max_concurrency_is_independent_of_timeout():
+    assert F10Client().max_concurrency == 4
+    client = F10Client(timeout=0.5, max_concurrency=7)
+    assert client.max_concurrency == 7
+    assert client.timeout == 0.5
+
+
+@pytest.mark.parametrize("maximum", [0, -1])
+def test_f10_max_concurrency_rejects_nonpositive_values(maximum):
+    with pytest.raises(ValueError, match="max_concurrency"):
+        F10Client(max_concurrency=maximum)
+
+
+@pytest.mark.parametrize("maximum", [True, False, 1.5, "4", None])
+def test_f10_max_concurrency_requires_integer(maximum):
+    with pytest.raises(ValueError, match="max_concurrency"):
+        F10Client(max_concurrency=maximum)
+
+
+@pytest.mark.parametrize("prefer_ipv4", [False, True])
+def test_f10_admission_bounds_calls_until_response_handling_finishes(monkeypatch, prefer_ipv4):
+    from io import BytesIO
+    from queue import Queue
+    from threading import Event
+    from eltdx.f10 import client as module
+
+    client = F10Client(max_concurrency=2, prefer_ipv4=prefer_ipv4)
+    slots = client._request_slots
+    attempted = Queue()
+    opened = Queue()
+    release = Event()
+
+    class Admission:
+        def __enter__(self):
+            attempted.put(True)
+            return slots.__enter__()
+
+        def __exit__(self, *args):
+            return slots.__exit__(*args)
+
+    class Response(BytesIO):
+        def read(self):
+            assert release.wait(2)
+            return super().read()
+
+    def open_request(request, *, timeout):
+        opened.put(request)
+        return Response(b'{"ErrorCode":0,"ResultSets":[]}')
+
+    monkeypatch.setattr(client, "_request_slots", Admission())
+    monkeypatch.setattr(module, "open_ipv4_first", open_request)
+    monkeypatch.setattr(module, "urlopen", open_request)
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        pending = []
+        try:
+            for _ in range(2):
+                pending.append(executor.submit(client.params, "CWServ.test"))
+                attempted.get(timeout=2)
+                opened.get(timeout=2)
+            pending.append(executor.submit(client.params, "CWServ.test"))
+            attempted.get(timeout=2)
+            assert opened.empty()
+        finally:
+            release.set()
+        assert all(future.result(timeout=2).ok for future in pending)
+    assert opened.qsize() == 1
+
+
+@pytest.mark.parametrize("failure", [TimeoutError, KeyboardInterrupt])
+def test_f10_admission_releases_after_request_failure(monkeypatch, failure):
+    from io import BytesIO
+    from eltdx.exceptions import TransportError
+    from eltdx.f10 import client as module
+
+    client = F10Client(max_concurrency=1)
+
+    def fail_request(request, *, timeout):
+        raise failure()
+
+    monkeypatch.setattr(module, "open_ipv4_first", fail_request)
+    expected = TransportError if failure is TimeoutError else KeyboardInterrupt
+    with pytest.raises(expected):
+        client.params("CWServ.test")
+    monkeypatch.setattr(module, "open_ipv4_first",
+                        lambda request, **kwargs: BytesIO(b'{"ErrorCode":0,"ResultSets":[]}'))
+    assert client.params("CWServ.test").ok
+
+
 @pytest.mark.parametrize("use_proxy", [False, True])
 def test_f10_ipv4_requests_are_concurrent_and_leave_dns_unchanged(monkeypatch, use_proxy):
     """Both requests must arrive before either response is returned."""

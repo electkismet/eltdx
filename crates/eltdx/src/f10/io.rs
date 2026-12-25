@@ -1,5 +1,6 @@
 use std::io;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
@@ -204,6 +205,7 @@ pub(crate) struct ObservedStream {
     pub generated: Vec<u8>,
     pub pending: Vec<u8>,
     pub written: usize,
+    pub sent: Arc<AtomicUsize>,
 }
 impl AsyncRead for ObservedStream {
     fn poll_read(
@@ -270,7 +272,11 @@ impl AsyncWrite for ObservedStream {
             }
             return Poll::Ready(Ok(consumed));
         }
-        Pin::new(&mut self.stream).poll_write(cx, bytes)
+        let result = Pin::new(&mut self.stream).poll_write(cx, bytes);
+        if let Poll::Ready(Ok(count)) = &result {
+            self.sent.fetch_add(*count, Ordering::Release);
+        }
+        result
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         match self.flush_pending(cx) {
@@ -293,7 +299,10 @@ impl ObservedStream {
             }
             match Pin::new(&mut self.stream).poll_write(cx, &self.pending[self.written..]) {
                 Poll::Ready(Ok(0)) => return Poll::Ready(Err(io::ErrorKind::WriteZero.into())),
-                Poll::Ready(Ok(count)) => self.written += count,
+                Poll::Ready(Ok(count)) => {
+                    self.written += count;
+                    self.sent.fetch_add(count, Ordering::Release);
+                }
                 Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
                 Poll::Pending => return Poll::Pending,
             }

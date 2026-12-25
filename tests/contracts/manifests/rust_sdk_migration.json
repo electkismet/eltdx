@@ -61,9 +61,9 @@
       "rust_entry": "F10Client::money_flow_history -> MoneyFlowHistoryService::history/range",
       "feature_requirement": "f10",
       "source_files": ["crates/eltdx/src/services/money_flow_history.rs", "crates/eltdx/src/f10/collection.rs", "crates/eltdx-python/src/money_flow_history.rs", "src/eltdx/api/money_flow.py"],
-      "contract_nodes": ["tests/contracts/test_sdk_money_flow_domain_bridge.py::test_money_flow_history_retains_f10_route_and_never_uses_daily", "tests/contracts/test_sdk_money_flow_history_bridge.py::test_history_materializes_full_reverse_before_window_and_keeps_row_identity", "tests/contracts/test_sdk_money_flow_history_bridge.py::test_history_captures_params_and_constructor_but_reloads_split_and_str", "tests/contracts/test_sdk_money_flow_history_bridge.py::test_history_private_window_keeps_python_add_slice_and_live_tuple", "tests/contracts/test_sdk_money_flow_history_bridge.py::test_history_raw_dumps_is_captured_before_property_and_encoded_with_original_kwargs", "tests/contracts/test_sdk_money_flow_history_bridge.py::test_history_reverse_failure_keeps_root_and_does_not_construct_model"],
+      "contract_nodes": ["tests/contracts/test_sdk_money_flow_domain_bridge.py::test_money_flow_history_retains_f10_route_and_never_uses_daily", "tests/contracts/test_sdk_money_flow_history_bridge.py::test_history_materializes_full_reverse_before_window_and_keeps_row_identity", "tests/contracts/test_sdk_money_flow_history_bridge.py::test_history_captures_params_and_constructor_but_reloads_split_and_str", "tests/contracts/test_sdk_money_flow_history_bridge.py::test_history_private_window_keeps_python_add_slice_and_live_tuple", "tests/contracts/test_sdk_money_flow_history_bridge.py::test_history_raw_dumps_is_captured_before_property_and_encoded_with_original_kwargs", "tests/contracts/test_sdk_money_flow_history_bridge.py::test_history_reverse_failure_keeps_root_and_does_not_construct_model", "tests/test_money_flow_native_history.py::test_history_batch_enters_native_once_preserving_window_duplicates_raw", "tests/test_money_flow_native_history.py::test_history_f10_list_hook_keeps_original_exception_and_compatibility"],
       "rust_nodes": ["crates/eltdx/tests/f10_results.rs::money_flow_history_comp050_reverses_then_slices_without_sorting", "crates/eltdx/tests/f10_results.rs::money_flow_history_keeps_business_status_unknown_units_and_additional_tables", "crates/eltdx/tests/f10_results.rs::money_flow_history_empty_response_and_outside_window_make_one_request_each"],
-      "compatibility": "One 7615 request, no HQ daily/category22 fallback. Shared request and reverse-before-window order, no sort. Python keeps callbacks, complete tuple, private arbitrary slices and compact Unicode JSON raw; Rust retains actual HTTP bytes/status/extra tables and typed diagnostics."
+      "compatibility": "One 7615 request per input, no HQ daily/category22 fallback. Shared request and reverse-before-window order, no sort. Built-in Python history lists enter NativeHistoryBatch once for persistent bounded Rust scheduling and business assembly, while HTTP I/O shares the Python F10 pool with scalar requests. Custom factories, methods, list and business hooks retain the compatibility path. Python keeps callbacks, complete tuple, private arbitrary slices and compact Unicode JSON raw; Rust retains actual HTTP bytes/status/extra tables and typed diagnostics."
     },
     {
       "domain": "offline-files",
@@ -6801,6 +6801,11 @@
       "test_reference": "tests/contracts/test_command_registry_consistency.py::test_current_worktree_ast_contract_matches_frozen_snapshot"
     },
     {
+      "path": "src/eltdx/api/_scheduling.py",
+      "coverage_source": "compatibility_contract",
+      "test_reference": "tests/test_python_batch_scheduling.py::test_rolling_replenishes_after_any_completion_and_returns_input_order"
+    },
+    {
       "path": "src/eltdx/api/auctions.py",
       "coverage_source": "frozen_static_baseline",
       "test_reference": "tests/contracts/test_command_registry_consistency.py::test_current_worktree_ast_contract_matches_frozen_snapshot"
@@ -7039,6 +7044,11 @@
       "path": "src/eltdx/f10/_http.py",
       "coverage_source": "frozen_static_baseline",
       "test_reference": "tests/contracts/test_command_registry_consistency.py::test_current_worktree_ast_contract_matches_frozen_snapshot"
+    },
+    {
+      "path": "src/eltdx/f10/_pool.py",
+      "coverage_source": "compatibility_contract",
+      "test_reference": "tests/test_f10_keepalive.py::test_late_stale_failure_is_not_replayed"
     },
     {
       "path": "src/eltdx/f10/client.py",

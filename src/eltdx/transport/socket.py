@@ -216,6 +216,18 @@ class SocketTransport:
         dto = call_native(self._native().execute, command, payload or {})
         return response_from_dto(dto)
 
+    def _sdk_batch(self, kind, command, payloads, *, workers, **options):
+        from .native import _batch_from_dtos
+
+        values = call_native(
+            self._native().sdk_batch, kind, command, payloads,
+            workers=workers, **options,
+        )
+        return _batch_from_dtos(
+            kind, values, opening=options.get("opening", False),
+            bulk=options.get("bulk", False),
+        )
+
     def sdk_snapshots(self, codes: Sequence[str]):
         dto = call_native(self._native().sdk_snapshots, list(codes))
         return legacy_snapshot_batch_from_dto(dto)

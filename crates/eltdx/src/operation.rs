@@ -324,22 +324,29 @@ struct DecodeMetadata {
     started: bool,
 }
 
-/// One public entry's identity, immutable options, policy and captured metadata.
 #[derive(Debug)]
+struct OperationRetirement {
+    budget: Arc<OperationBudget>,
+}
+
+/// One public entry's identity, immutable options, policy and captured metadata.
+#[derive(Clone, Debug)]
 pub(crate) struct OperationContext {
     pub id: u64,
     pub session_id: usize,
     name: &'static str,
+    _retirement: Arc<OperationRetirement>,
     owner: Arc<SessionOwner>,
-    _admission: SessionOperation,
+    _admission: Arc<SessionOperation>,
     options: OperationOptions,
     profile: ExecutionProfile,
     pub(crate) budget: Arc<OperationBudget>,
     limits: WorkLimits,
     request_limit: Option<NonZeroUsize>,
     cleanup_timeout: Duration,
-    metadata: Mutex<DecodeMetadata>,
-    market_date: Mutex<Option<crate::types::TradingDate>>,
+    recovery_work: bool,
+    metadata: Arc<Mutex<DecodeMetadata>>,
+    market_date: Arc<Mutex<Option<crate::types::TradingDate>>>,
 }
 
 impl OperationContext {
@@ -441,16 +448,20 @@ impl OperationContext {
             id,
             session_id: owner.generation(),
             name,
+            _retirement: Arc::new(OperationRetirement {
+                budget: Arc::clone(&budget),
+            }),
             owner,
-            _admission: admission,
+            _admission: Arc::new(admission),
             options,
             profile,
             budget,
             limits: WorkLimits::default(),
             request_limit: None,
             cleanup_timeout,
-            metadata: Mutex::new(DecodeMetadata::default()),
-            market_date: Mutex::new(None),
+            recovery_work: false,
+            metadata: Arc::new(Mutex::new(DecodeMetadata::default())),
+            market_date: Arc::new(Mutex::new(None)),
         };
         context.check_boundary(TimeoutPhase::Admission)?;
         Ok(context)
@@ -564,6 +575,18 @@ impl OperationContext {
             .map_err(|error| self.stop(self.annotate(error, phase, None)))
     }
 
+    pub(crate) fn for_recovery_attempt(&self) -> Self {
+        let mut recovery = self.clone();
+        recovery.recovery_work = true;
+        recovery
+    }
+
+    pub(crate) fn charge_extra_attempt(&self) -> Result<()> {
+        self.budget
+            .charge_extra_attempt()
+            .map_err(|error| self.annotate(error, TimeoutPhase::Admission, None))
+    }
+
     pub(crate) fn begin_child(
         &self,
         purpose: ChildPurpose,
@@ -598,18 +621,24 @@ impl OperationContext {
                         ));
                     }
                 }
-                let pages = checked_add(
-                    state.counters.pages,
-                    usize::from(purpose == ChildPurpose::Page),
-                )?;
-                if let Some(limit) = self.limits.pages {
-                    if pages > limit.get() {
-                        return Err(limit_error(
-                            "pages",
-                            limit.get(),
-                            state.counters.pages,
-                            state.last_recoverable.as_ref(),
-                        ));
+                let pages = if self.recovery_work {
+                    state.counters.pages
+                } else {
+                    checked_add(
+                        state.counters.pages,
+                        usize::from(purpose == ChildPurpose::Page),
+                    )?
+                };
+                if !self.recovery_work {
+                    if let Some(limit) = self.limits.pages {
+                        if pages > limit.get() {
+                            return Err(limit_error(
+                                "pages",
+                                limit.get(),
+                                state.counters.pages,
+                                state.last_recoverable.as_ref(),
+                            ));
+                        }
                     }
                 }
                 state.counters.logical_requests = logical;
@@ -631,6 +660,9 @@ impl OperationContext {
     }
 
     pub(crate) fn record_work(&self, records: usize, bytes: usize) -> Result<()> {
+        if self.recovery_work {
+            return self.check_boundary(TimeoutPhase::Aggregate);
+        }
         self.budget
             .gate(Instant::now(), |state| {
                 let next_records = checked_add(state.counters.records, records)?;
@@ -730,32 +762,6 @@ impl OperationContext {
             .map_err(|error| self.annotate(error, TimeoutPhase::Aggregate, None))
     }
 
-    /// Claim retirement once for this operation; token cancellation does not gate cleanup.
-    pub(crate) fn claim_cleanup(&self) -> Result<()> {
-        let mut state = self
-            .budget
-            .state
-            .lock()
-            .map_err(|_| Error::new(ErrorKind::Internal, "operation budget poisoned"))?;
-        if state.cleanup_claimed {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                "operation retirement confirmation already claimed",
-            ));
-        }
-        let deadline = Instant::now()
-            .checked_add(self.cleanup_timeout)
-            .ok_or_else(|| {
-                Error::new(
-                    ErrorKind::InvalidArgument,
-                    "cleanup timeout overflows monotonic clock",
-                )
-            })?;
-        state.cleanup_claimed = true;
-        state.cleanup_deadline = Some(deadline);
-        Ok(())
-    }
-
     /// Several resources of one business call share one retirement deadline.
     /// This does not grant a second deadline after a request already stopped.
     pub(crate) fn ensure_cleanup_budget(&self) -> Result<()> {
@@ -796,7 +802,7 @@ impl OperationContext {
     }
 }
 
-impl Drop for OperationContext {
+impl Drop for OperationRetirement {
     fn drop(&mut self) {
         if let Ok(mut state) = self.budget.state.lock() {
             if !state.finished && state.root.is_none() {

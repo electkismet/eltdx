@@ -9,6 +9,8 @@ use serde_json::{json, Value};
 use tokio::sync::watch;
 
 use eltdx_tools::rpc;
+#[path = "admission.rs"]
+mod admission;
 #[path = "ws.rs"]
 mod ws;
 
@@ -22,10 +24,42 @@ struct App {
     collections: rpc::CollectionCache,
     shutdown: watch::Receiver<bool>,
     subscriptions: ws::Subscriptions,
+    requests: admission::BlockingCalls,
+    streams: admission::BlockingCalls,
 }
 
-pub(super) fn router(client: TdxClient) -> (Router, watch::Sender<bool>) {
+#[derive(Clone)]
+pub(super) struct Shutdown {
+    signal: watch::Sender<bool>,
+    requests: admission::BlockingCalls,
+    streams: admission::BlockingCalls,
+    subscriptions: ws::Subscriptions,
+}
+
+impl Shutdown {
+    pub(super) fn signal(&self) {
+        self.signal.send_replace(true);
+    }
+
+    pub(super) async fn close(&self) -> rpc::Result<()> {
+        self.signal();
+        self.requests.close().await?;
+        self.subscriptions.cancel_all()?;
+        self.streams.close().await
+    }
+}
+
+pub(super) fn router(client: TdxClient, maximum: u16) -> (Router, Shutdown) {
     let (shutdown, receiver) = watch::channel(false);
+    let requests = admission::BlockingCalls::new(maximum);
+    let streams = admission::BlockingCalls::new(maximum);
+    let subscriptions = ws::Subscriptions::default();
+    let shutdown = Shutdown {
+        signal: shutdown,
+        requests: requests.clone(),
+        streams: streams.clone(),
+        subscriptions: subscriptions.clone(),
+    };
     let router = Router::new()
         .route("/health", get(health))
         .route("/methods", get(methods))
@@ -47,7 +81,9 @@ pub(super) fn router(client: TdxClient) -> (Router, watch::Sender<bool>) {
             client,
             collections: rpc::CollectionCache::default(),
             shutdown: receiver,
-            subscriptions: ws::Subscriptions::default(),
+            subscriptions,
+            requests,
+            streams,
         });
     (router, shutdown)
 }
@@ -109,11 +145,14 @@ async fn dispatch(app: App, body: Value, peer: Option<&ws::Peer>) -> (StatusCode
         Ok((method, params)) => match (peer, method.as_str()) {
             (Some(peer), "quotes.subscribe") => ws::subscribe(&app, peer, params).await,
             (Some(_), "quotes.unsubscribe") => ws::unsubscribe(&app, params),
-            _ => tokio::task::spawn_blocking(move || {
-                rpc::call_with_cache(&app.client, &app.collections, &method, params)
-            })
-            .await
-            .unwrap_or_else(|error| Err(rpc::RpcError::internal(format!("{error}")))),
+            _ => {
+                app.requests
+                    .clone()
+                    .run(move || {
+                        rpc::call_with_cache(&app.client, &app.collections, &method, params)
+                    })
+                    .await
+            }
         },
         Err(error) => Err(error),
     };
@@ -210,4 +249,40 @@ if (oauth) {
 }
 </script></body></html>"#,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn saturated_gateway_preserves_envelope_and_control_routes() -> rpc::Result<()> {
+        let client = TdxClient::builder().build()?;
+        let (_signal, shutdown) = watch::channel(false);
+        let app = App {
+            client: client.clone(),
+            collections: rpc::CollectionCache::default(),
+            shutdown,
+            subscriptions: ws::Subscriptions::default(),
+            requests: admission::BlockingCalls::new(1),
+            streams: admission::BlockingCalls::new(1),
+        };
+        let permit = app.requests.acquire()?;
+        let (status, response) = dispatch(
+            app.clone(),
+            json!({"id": "overload", "method": "clear_cache"}),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response["id"], "overload");
+        assert_eq!(response["error"]["type"], "GatewayBusyError");
+        assert_eq!(health().await.0["ok"], true);
+        assert!(methods().await.0["methods"].is_array());
+        drop(permit);
+        let (status, _) = dispatch(app, json!({"method": "clear_cache"}), None).await;
+        assert_eq!(status, StatusCode::OK);
+        client.close()?;
+        Ok(())
+    }
 }

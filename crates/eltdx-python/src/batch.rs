@@ -3,6 +3,17 @@
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 
+pub(crate) fn call_results<'py>(
+    py: Python<'py>,
+    client: &Bound<'py, PyAny>,
+    jobs: &Bound<'py, PyList>,
+    optional: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    py.import("eltdx.api._scheduling")?
+        .getattr("call_results")?
+        .call1((client, jobs, optional))
+}
+
 fn part<'py>(
     codes: &Bound<'py, PyAny>,
     start: &Bound<'py, PyAny>,
@@ -46,25 +57,11 @@ pub fn map_batches(
     query: Bound<'_, PyAny>,
     size: Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
-    let result = PyDict::new(py);
-    let zip = py.import("builtins")?.getattr("zip")?;
-    if size.is_none() {
-        let responses = executor.call_method1("map", (&query, &codes))?;
-        result.call_method1("update", (zip.call1((&codes, responses))?,))?;
-    } else {
-        for start in py
-            .import("builtins")?
-            .getattr("range")?
-            .call1((0, codes.len()?, &size))?
-            .try_iter()?
-        {
-            py.check_signals()?;
-            let codes = part(&codes, &start?, &size)?;
-            let responses = executor.call_method1("map", (&query, &codes))?;
-            result.call_method1("update", (zip.call1((codes, responses))?,))?;
-        }
-    }
-    Ok(result.into_any().unbind())
+    Ok(py
+        .import("eltdx.api._scheduling")?
+        .getattr("map_batches")?
+        .call1((executor, codes, query, size))?
+        .unbind())
 }
 
 #[pyfunction]
@@ -109,29 +106,11 @@ pub fn map_money_flow(
     block_type: Bound<'_, PyAny>,
     batch_type: Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
-    let blocks = PyList::empty(py);
-    for start in py
-        .import("builtins")?
-        .getattr("range")?
-        .call1((0, codes.len()?, &size))?
-        .try_iter()?
-    {
-        py.check_signals()?;
-        let codes = part(&codes, &start?, &size)?;
-        for response in executor.call_method1("map", (&query, codes))?.try_iter()? {
-            let response = response?;
-            if response.is_instance(&block_type)? {
-                blocks.append(response)?;
-            } else if response.is_instance(&batch_type)? {
-                blocks.call_method1("extend", (response.getattr("blocks")?,))?;
-            } else {
-                return Ok((true, response).into_pyobject(py)?.into_any().unbind());
-            }
-        }
-    }
-    // The public Python adapter constructs its batch after executor.__exit__,
-    // as before. A custom response returns from inside that context instead.
-    Ok((false, blocks).into_pyobject(py)?.into_any().unbind())
+    Ok(py
+        .import("eltdx.api._scheduling")?
+        .getattr("map_money_flow")?
+        .call1((executor, codes, query, size, block_type, batch_type))?
+        .unbind())
 }
 
 #[pyfunction]

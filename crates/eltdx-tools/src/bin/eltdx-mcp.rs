@@ -1,16 +1,33 @@
+mod connection_args;
 #[path = "mcp/f10.rs"]
 mod f10;
 #[path = "mcp/hq.rs"]
 mod hq;
+#[path = "mcp/stdio.rs"]
+mod stdio;
 #[path = "mcp/tools.rs"]
 mod tools;
 
 use std::error::Error;
-use std::io::{self, BufRead, Write};
+use std::io;
 use std::time::Duration;
 
+use clap::Parser;
 use eltdx::{OperationOptions, RawPolicy};
 use serde_json::{json, Value};
+
+#[derive(Parser)]
+#[command(version, about = "Run the eltdx MCP stdio server")]
+struct Args {
+    #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u16).range(1..), help = "Maximum admitted concurrent tool calls")]
+    max_concurrent_requests: u16,
+    #[command(flatten)]
+    connections: connection_args::ConnectionArgs,
+    #[arg(long, conflicts_with = "tdx_hosts")]
+    tdx_host: Option<String>,
+    #[arg(long, conflicts_with = "tdx_host")]
+    tdx_hosts: Option<String>,
+}
 
 type ToolResult = Result<Value, Box<dyn Error>>;
 
@@ -50,27 +67,29 @@ const DOCS: &[(&str, &str, &str)] = &[
 ];
 
 fn main() -> io::Result<()> {
-    let mut clients = hq::Clients::default();
-    let mut output = io::stdout().lock();
-    for line in io::stdin().lock().lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let response = match serde_json::from_str::<Value>(&line) {
-            Ok(request) => process(&request, &mut clients),
-            Err(_) => Some(rpc_error(Value::Null, -32700, "Parse error")),
-        };
-        if let Some(response) = response {
-            serde_json::to_writer(&mut output, &response)?;
-            writeln!(output)?;
-            output.flush()?;
-        }
-    }
+    let args = Args::parse();
+    let candidates = args.tdx_host.or(args.tdx_hosts);
+    let clients = hq::Clients::new(args.connections, candidates)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let result = stdio::run(
+        io::stdin().lock(),
+        io::stdout(),
+        usize::from(args.max_concurrent_requests),
+        |request, context| process(request, &clients, context),
+    );
+    let closed = clients
+        .close()
+        .map_err(|error| io::Error::other(error.to_string()));
+    result?;
+    closed?;
     Ok(())
 }
 
-fn process(request: &Value, clients: &mut hq::Clients) -> Option<Value> {
+fn process(
+    request: &Value,
+    clients: &hq::Clients,
+    context: &stdio::RequestContext,
+) -> Option<Value> {
     let id = request.get("id");
     let method = request["method"].as_str();
     if request["jsonrpc"] != "2.0"
@@ -116,7 +135,8 @@ fn process(request: &Value, clients: &mut hq::Clients) -> Option<Value> {
             };
             let empty = json!({});
             let args = params.get("arguments").unwrap_or(&empty);
-            let result = tools::validate(tool, args).and_then(|()| call(tool, args, clients));
+            let result =
+                tools::validate(tool, args).and_then(|()| call(tool, args, clients, context));
             match result {
                 Ok(value) => json!({"content": [{"type": "text", "text": format!("{value}")}]}),
                 Err(error) => {
@@ -149,7 +169,12 @@ fn rpc_error(id: Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-fn call(tool: &tools::Tool, args: &Value, clients: &mut hq::Clients) -> ToolResult {
+fn call(
+    tool: &tools::Tool,
+    args: &Value,
+    clients: &hq::Clients,
+    context: &stdio::RequestContext,
+) -> ToolResult {
     if tool.name == "docs_index" {
         return Ok(DOCS
             .iter()
@@ -166,7 +191,16 @@ fn call(tool: &tools::Tool, args: &Value, clients: &mut hq::Clients) -> ToolResu
     if !timeout.is_finite() || !(0.0..=120.0).contains(&timeout) || timeout == 0.0 {
         return Err("timeout must be greater than 0 and no more than 120 seconds".into());
     }
-    let mut options = OperationOptions::default().with_timeout(Duration::from_secs_f64(timeout));
+    let deadline = context.entered + Duration::from_secs_f64(timeout);
+    if context.cancellation.is_cancelled() {
+        return Err("MCP request cancelled".into());
+    }
+    if std::time::Instant::now() >= deadline {
+        return Err("MCP request timed out before execution".into());
+    }
+    let mut options = OperationOptions::default()
+        .with_deadline(deadline)
+        .with_cancellation(context.cancellation.clone());
     if args["include_raw"] == true {
         options = options.with_raw(RawPolicy::RetainPayload);
     }
@@ -174,5 +208,33 @@ fn call(tool: &tools::Tool, args: &Value, clients: &mut hq::Clients) -> ToolResu
         clients.call(tool.name, args, &options)
     } else {
         f10::call(tool.name, args, &options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eltdx::CancellationToken;
+    use std::time::Instant;
+
+    #[test]
+    fn expired_and_cancelled_tools_stop_before_client_access() -> Result<(), Box<dyn Error>> {
+        let clients = hq::Clients::default();
+        let tool = tools::lookup("quote").ok_or("quote tool unavailable")?;
+        let args = json!({"codes": "sz000001", "timeout": 1});
+        let context = stdio::RequestContext {
+            entered: Instant::now() - Duration::from_secs(2),
+            cancellation: CancellationToken::default(),
+        };
+        assert!(call(tool, &args, &clients, &context)
+            .err()
+            .is_some_and(|error| error.to_string().contains("timed out before execution")));
+        let context = stdio::RequestContext::default();
+        context.cancellation.cancel();
+        assert!(call(tool, &args, &clients, &context)
+            .err()
+            .is_some_and(|error| error.to_string().contains("cancelled")));
+        clients.close()?;
+        Ok(())
     }
 }

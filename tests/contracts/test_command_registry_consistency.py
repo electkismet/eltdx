@@ -26,6 +26,17 @@ SPECIAL = {
     "__aiter__", "__anext__",
 }
 AST_EXPRESSION_FIELDS = {"annotation", "default_expr", "decorators", "expression", "returns", "value_expr"}
+CONCURRENCY_PARAMETERS = {
+    ("src/eltdx/client.py", "TdxClient", "from_hosts"): {"f10_max_concurrency": "4"},
+    ("src/eltdx/f10/client.py", "F10Client", "__init__"): {"max_concurrency": "4"},
+    ("src/eltdx/http_server.py", None, "create_app"): {
+        "max_concurrent_requests": "_DEFAULT_MAX_CONCURRENT_REQUESTS",
+    },
+    ("src/eltdx/mcp.py", None, "create_mcp_server"): {
+        "max_concurrent_requests": "_DEFAULT_MAX_CONCURRENT_REQUESTS",
+        "pool_size": "_MCP_POOL_SIZE",
+    },
+}
 
 
 def _canonical_ast_signature(value: str) -> tuple[str, str, str | None]:
@@ -643,10 +654,34 @@ def _import_bindings(imports):
             for item in imports for name in item["names"]]
 
 
+def _validate_parameter_additions(path, class_name, before, after, *, keyword_only):
+    concurrency = CONCURRENCY_PARAMETERS.get((path, class_name, before["name"]))
+    if concurrency is not None:
+        original = [item for item in after["parameters"] if item["name"] not in concurrency]
+        added = [item for item in after["parameters"] if item["name"] in concurrency]
+        assert original == before["parameters"]
+        assert added == [
+            {"name": name, "kind": "keyword_only", "annotation": "int",
+             "has_default": True, "default_expr": default}
+            for name, default in concurrency.items()
+        ]
+    else:
+        assert after["parameters"][:len(before["parameters"])] == before["parameters"]
+        appended = after["parameters"][len(before["parameters"]):]
+        kinds = {"keyword_only"} if keyword_only else {"positional_or_keyword", "keyword_only"}
+        assert appended and all(
+            item["has_default"] and item["default_expr"] == "None"
+            and item["kind"] in kinds for item in appended
+        )
+    assert {key: value for key, value in before.items() if key not in {"signature", "parameters"}} == {
+        key: value for key, value in after.items() if key not in {"signature", "parameters"}
+    }
+
+
 def _legacy_ast_projection(module, additions):
     """Remove only the exact reviewed SDK additions, preserving the old API."""
     current = _without_locations(module)
-    assert set(additions) <= {"imports", "replaced_imports", "class_members", "functions", "methods", "constructors", "all", "optional_parameters", "optional_method_parameters", "method_defaults"}
+    assert set(additions) <= {"imports", "replaced_imports", "class_members", "classes", "fields", "functions", "methods", "constructors", "all", "optional_parameters", "optional_method_parameters", "method_defaults"}
     imports = _import_bindings(current["imports"])
     for approved in additions.get("replaced_imports", []):
         assert approved["after"] in imports, (current["path"], approved)
@@ -662,18 +697,16 @@ def _legacy_ast_projection(module, additions):
         before, after = approved["before"], approved["after"]
         function = next(item for item in current["functions"] if item["name"] == before["name"])
         assert function == after, (current["path"], before["name"])
-        assert after["parameters"][:len(before["parameters"])] == before["parameters"]
-        appended = after["parameters"][len(before["parameters"]):]
-        assert appended and all(
-            item["has_default"] and item["default_expr"] == "None"
-            and item["kind"] in {"positional_or_keyword", "keyword_only"}
-            for item in appended
-        )
-        assert {k: v for k, v in before.items() if k not in {"signature", "parameters"}} == {
-            k: v for k, v in after.items() if k not in {"signature", "parameters"}
-        }
+        _validate_parameter_additions(current["path"], None, before, after, keyword_only=False)
         current["functions"][current["functions"].index(function)] = before
+    for added in additions.get("classes", []):
+        assert added in current["classes"], (current["path"], added)
+        current["classes"].remove(added)
     classes = {item["name"]: item for item in current["classes"]}
+    for class_name, fields in additions.get("fields", {}).items():
+        for added in fields:
+            assert added in classes[class_name]["fields"], (current["path"], class_name, added)
+            classes[class_name]["fields"].remove(added)
     for class_name, approvals in additions.get("method_defaults", {}).items():
         methods = classes[class_name]["methods"]
         for approved in approvals:
@@ -697,15 +730,7 @@ def _legacy_ast_projection(module, additions):
             before, after = approved["before"], approved["after"]
             method = next(item for item in methods if item["name"] == before["name"])
             assert method == after, (current["path"], class_name, before["name"])
-            assert after["parameters"][:len(before["parameters"])] == before["parameters"]
-            appended = after["parameters"][len(before["parameters"]):]
-            assert appended and all(
-                item["has_default"] and item["default_expr"] == "None"
-                and item["kind"] == "keyword_only" for item in appended
-            )
-            assert {k: v for k, v in before.items() if k not in {"signature", "parameters"}} == {
-                k: v for k, v in after.items() if k not in {"signature", "parameters"}
-            }
+            _validate_parameter_additions(current["path"], class_name, before, after, keyword_only=True)
             methods[methods.index(method)] = before
     for name, replacements in additions.get("class_members", {}).items():
         for approved in replacements:
@@ -717,6 +742,10 @@ def _legacy_ast_projection(module, additions):
         for added in methods:
             assert added in classes[name]["methods"], (current["path"], name, added)
             classes[name]["methods"].remove(added)
+            if any(decorator == "property" or decorator.endswith((".setter", ".getter", ".deleter"))
+                   for decorator in added["decorators"]):
+                assert added["name"] in classes[name]["properties"], (current["path"], name, added)
+                classes[name]["properties"].remove(added["name"])
     for name, approved in additions.get("constructors", {}).items():
         methods = classes[name]["methods"]
         constructor = next(item for item in methods if item["name"] == "__init__")
@@ -805,6 +834,109 @@ def test_method_default_approval_preserves_other_parameters(index, changes):
                "classes": [{"name": "F10Client", "methods": [approved["after"]]}]}
     with pytest.raises(AssertionError):
         _legacy_ast_projection(current, {"method_defaults": {"F10Client": [approved]}})
+
+
+@pytest.mark.parametrize("path, class_name, method_name", list(CONCURRENCY_PARAMETERS))
+@pytest.mark.parametrize("changes", [
+    {"name": "unexpected_workers"},
+    {"kind": "positional_or_keyword"},
+    {"annotation": "float"},
+    {"has_default": False},
+    {"default_expr": "8"},
+    {"default_expr": "4.0"},
+])
+def test_concurrency_parameter_approval_requires_exact_keyword_controls(path, class_name, method_name, changes):
+    artifact = json.loads(SDK_ADDITIONS.read_text(encoding="utf-8"))
+    additions = artifact["modules"][path]
+    approvals = (additions["optional_parameters"] if class_name is None
+                 else additions["optional_method_parameters"][class_name])
+    approved = next(item for item in approvals if item["before"]["name"] == method_name)
+    parameter_names = CONCURRENCY_PARAMETERS[path, class_name, method_name]
+    added = next(item for item in approved["after"]["parameters"] if item["name"] in parameter_names)
+    added.update(changes)
+    current = {"path": path, "imports": [], "functions": [], "classes": []}
+    if class_name is None:
+        current["functions"] = [approved["after"]]
+        selected = {"optional_parameters": [approved]}
+    else:
+        current["classes"] = [{"name": class_name, "methods": [approved["after"]]}]
+        selected = {"optional_method_parameters": {class_name: [approved]}}
+    with pytest.raises(AssertionError):
+        _legacy_ast_projection(current, selected)
+
+
+@pytest.mark.parametrize("path, class_name, method_name", [
+    key for key in CONCURRENCY_PARAMETERS if key[2] != "create_mcp_server"
+])
+@pytest.mark.parametrize("mutation", ["annotation", "default", "order"])
+def test_concurrency_parameter_approval_preserves_existing_parameters(path, class_name, method_name, mutation):
+    artifact = json.loads(SDK_ADDITIONS.read_text(encoding="utf-8"))
+    additions = artifact["modules"][path]
+    approvals = (additions["optional_parameters"] if class_name is None
+                 else additions["optional_method_parameters"][class_name])
+    approved = next(item for item in approvals if item["before"]["name"] == method_name)
+    parameters = approved["after"]["parameters"]
+    if mutation == "annotation":
+        parameters[0]["annotation"] = "object"
+    elif mutation == "default":
+        parameters[0]["default_expr"] = "None"
+        parameters[0]["has_default"] = not parameters[0]["has_default"]
+    else:
+        parameters[0], parameters[1] = parameters[1], parameters[0]
+    with pytest.raises(AssertionError):
+        _validate_parameter_additions(path, class_name, approved["before"], approved["after"],
+                                      keyword_only=class_name is not None)
+
+
+def test_concurrency_ast_additions_preserve_head_projection() -> None:
+    baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+    artifact = json.loads(SDK_ADDITIONS.read_text(encoding="utf-8"))
+    revision = artifact["concurrency_source_revision"]
+    previous = json.loads(_git_source(revision, str(SDK_ADDITIONS.relative_to(ROOT))))
+    for module in baseline["modules"]:
+        path = module["path"]
+        original = _source_record(path, _git_source(revision, path))
+        current = _source_record(path, (ROOT / path).read_bytes())
+        expected = _legacy_ast_projection(original, previous["modules"].get(path, {}))
+        actual = _legacy_ast_projection(current, artifact["modules"].get(path, {}))
+        assert _canonical_ast_snapshot(actual) == _canonical_ast_snapshot(expected), path
+
+
+def test_concurrency_parameter_runtime_defaults_are_four() -> None:
+    for (path, class_name, method_name), names in CONCURRENCY_PARAMETERS.items():
+        module_name = ".".join(Path(path).relative_to("src").with_suffix("").parts)
+        target = importlib.import_module(module_name)
+        if class_name is not None:
+            target = getattr(target, class_name)
+        parameters = inspect.signature(getattr(target, method_name)).parameters
+        for name in names:
+            parameter = parameters[name]
+            assert parameter.kind == inspect.Parameter.KEYWORD_ONLY
+            assert type(parameter.default) is int and parameter.default == 4
+
+
+@pytest.mark.parametrize("path, class_name, mutation", [
+    ("src/eltdx/client.py", "TdxClient", "field"),
+    ("src/eltdx/f10/client.py", "F10Client", "method"),
+    ("src/eltdx/f10/client.py", "F10Client", "property"),
+    ("src/eltdx/http_server.py", "GatewayBusyError", "class"),
+])
+def test_concurrency_ast_additions_reject_unreviewed_records(path, class_name, mutation):
+    artifact = json.loads(SDK_ADDITIONS.read_text(encoding="utf-8"))
+    current = _source_record(path, (ROOT / path).read_bytes())
+    record = next(item for item in current["classes"] if item["name"] == class_name)
+    if mutation == "field":
+        field = next(item for item in record["fields"] if item["name"] == "f10_max_concurrency")
+        field["default_expr"] = "8"
+    elif mutation == "method":
+        method = next(item for item in record["methods"] if item["name"] == "max_concurrency")
+        method["returns"] = "str"
+    elif mutation == "property":
+        record["properties"].remove("max_concurrency")
+    else:
+        record["bases"] = ["ValueError"]
+    with pytest.raises(AssertionError):
+        _legacy_ast_projection(current, artifact["modules"][path])
 
 
 def test_runtime_enum_snapshot_ignores_python_enum_factory_details() -> None:

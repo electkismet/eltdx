@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
-use super::money_flow_probe::ProbeOrder;
+use super::money_flow_probe::ProbeState;
 use super::{
     aggregate_meta, allocation_error, checked_ids, identity_from_market, result_meta, ServiceSource,
 };
@@ -80,11 +80,10 @@ impl MoneyFlowService {
             self.executor
                 .begin_context_at(entry, "money_flow_daily", &self.config, options)?;
         checked_ids(std::slice::from_ref(id))?;
-        let _admission = self.pools.money_flow_admission(&context)?;
         self.install_snapshot(&context)?;
         let engine = self.pools.money_flow(&self.config)?;
-        let mut state = ProbeState::new(3);
-        let value = self.daily_with(&context, &engine, id, 0, &mut state)?;
+        let state = ProbeState::new(3);
+        let value = self.daily_with(&context, &engine, id, 0, &state)?;
         context.finish()?;
         Ok(value)
     }
@@ -106,13 +105,12 @@ impl MoneyFlowService {
             return Ok(BatchOutcome::new(Vec::new()));
         }
         checked_ids(ids)?;
-        let _admission = self.pools.money_flow_admission(&context)?;
         self.install_snapshot(&context)?;
         let engine = self.pools.money_flow(&self.config)?;
-        let mut state = ProbeState::new(ids.len().min(8) * 3);
-        let mut items = Vec::new();
+        let state = ProbeState::new(ids.len().min(8) * 3);
+        let mut inputs = Vec::new();
         let mut metas = Vec::new();
-        items.try_reserve(ids.len()).map_err(allocation_error)?;
+        inputs.try_reserve(ids.len()).map_err(allocation_error)?;
         metas.try_reserve(ids.len()).map_err(allocation_error)?;
         let mut scopes = HashMap::<SecurityId, usize>::new();
         scopes.try_reserve(ids.len()).map_err(|error| {
@@ -122,25 +120,25 @@ impl MoneyFlowService {
             )
             .with_source(error)
         })?;
-        // Sequential scheduling respects every positive pool/owner budget.
-        // Blocks never exceed the domain scheduling maximum of 75 identities.
-        for (chunk_index, chunk) in ids.chunks(75).enumerate() {
+        for (index, id) in ids.iter().enumerate() {
             context.check_boundary(TimeoutPhase::Admission)?;
-            for (within, id) in chunk.iter().enumerate() {
-                let index = chunk_index
-                    .checked_mul(75)
-                    .and_then(|base| base.checked_add(within))
-                    .ok_or_else(|| {
-                        Error::new(ErrorKind::LimitExceeded, "money-flow batch index overflows")
-                    })?;
-                let scope = *scopes.entry(id.clone()).or_insert(index);
-                let value = self.daily_with(&context, &engine, id, scope, &mut state)?;
+            let scope = *scopes.entry(id.clone()).or_insert(index);
+            inputs.push((id.clone(), scope));
+        }
+        let context = Arc::new(context);
+        let service = self.clone();
+        let items = crate::scheduling::map_ordered(
+            &context,
+            self.config.pool_size().min(75),
+            inputs,
+            move |index, (id, scope), context| {
+                let value = service.daily_with(context, &engine, &id, scope, &state)?;
+                Ok(BatchItem::new(index, id, BatchItemState::Present(value)))
+            },
+        )?;
+        for item in &items {
+            if let BatchItemState::Present(value) = item.state() {
                 metas.push(value.meta().clone());
-                items.push(BatchItem::new(
-                    index,
-                    id.clone(),
-                    BatchItemState::Present(value),
-                ));
             }
         }
         let version = context.metadata()?.map(|snapshot| snapshot.version());
@@ -160,7 +158,7 @@ impl MoneyFlowService {
         engine: &Engine,
         id: &SecurityId,
         scope: usize,
-        state: &mut ProbeState,
+        state: &ProbeState,
     ) -> Result<DailyMoneyFlow> {
         let initial = self.request(context, engine, id, None)?;
         if !initial.records().is_empty() {
@@ -168,7 +166,6 @@ impl MoneyFlowService {
         }
         let mut metas = vec![initial.meta().clone()];
         let mut candidates = money_flow_hosts(&self.config);
-        // A host's empty answer applies to this security only.
         let primary = initial
             .meta()
             .source()
@@ -178,32 +175,22 @@ impl MoneyFlowService {
         candidates.retain(|host| {
             Some(host.as_str()) != primary.as_deref() && unique.insert(host.clone())
         });
-        let start = if !candidates.is_empty() {
-            let start = state.cursor % candidates.len();
-            state.cursor = state
-                .cursor
-                .checked_add(1)
-                .ok_or_else(|| Error::new(ErrorKind::LimitExceeded, "probe cursor overflows"))?;
-            start
-        } else {
-            0
-        };
+        let order = state.order(candidates.len())?;
         let mut source_error: Option<Error> = None;
-        for index in ProbeOrder::new(candidates.len(), start, candidates.len()) {
+        for index in order {
             let endpoint = &candidates[index];
             context.check_boundary(TimeoutPhase::Admission)?;
-            // The physical attempt reservation atomically debits code, batch and
-            // global counters. These reads only avoid knowingly exhausted work.
             if context.budget.probe_started(scope)? >= 3
                 || context.budget.recovery_started("money_flow_probes")? >= state.maximum
+                || !state.take(scope)?
             {
                 break;
             }
-            let probe = self
-                .pools
-                .money_probe(&self.executor, engine, &self.config, endpoint)?;
-            let requested = self.request(context, &probe, id, Some((state.maximum, scope)));
-            match retire_probe(&self.executor, context, &self.config, &probe, requested) {
+            let probe =
+                self.pools
+                    .money_probe(&self.executor, context, engine, &self.config, endpoint)?;
+            let requested = self.request(context, probe.engine(), id, Some((state.maximum, scope)));
+            match retire_probe(&self.executor, context, &self.config, probe, requested) {
                 Ok(value) => {
                     metas.push(value.meta().clone());
                     if !value.records().is_empty() {
@@ -219,8 +206,6 @@ impl MoneyFlowService {
                     }
                 }
                 Err(error) => {
-                    // Connection failure can try another bounded candidate. A
-                    // corrupt block or operation stop cannot become empty success.
                     if error.kind() != ErrorKind::Connection {
                         return Err(error);
                     }
@@ -327,16 +312,6 @@ impl MoneyFlowService {
         }
         context.check_boundary(TimeoutPhase::Aggregate)?;
         Ok(DailyMoneyFlow::new(id.clone(), records, meta))
-    }
-}
-
-struct ProbeState {
-    maximum: usize,
-    cursor: usize,
-}
-impl ProbeState {
-    fn new(maximum: usize) -> Self {
-        Self { maximum, cursor: 0 }
     }
 }
 

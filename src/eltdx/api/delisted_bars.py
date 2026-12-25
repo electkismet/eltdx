@@ -11,7 +11,7 @@ from eltdx.protocol.commands import command_code
 from eltdx.protocol.unit import normalize_code
 from eltdx.transport.native import native_module
 
-from .base import ApiBase
+from .base import ApiBase, _native_batch_methods
 from .bars import _batch_workers, _native_bar_arguments, _native_page_limit, _validate_batch_size
 
 
@@ -47,6 +47,21 @@ class DelistedBarApi(ApiBase):
         if not isinstance(code, str):
             codes = _normalize_codes(code)
             workers = _batch_workers(self._transport, len(codes), batch_size)
+            if (
+                self._can_native_batch(DelistedBarApi, _NATIVE_DELISTED_BATCH_METHODS, ThreadPoolExecutor)
+                and type(all_pages) is bool
+                and type(period) is str
+                and type(adjust) in (type(None), str)
+                and _native_bar_arguments(start, include_raw, max_pages if all_pages else None, "start")
+            ):
+                results = self._transport._sdk_batch(
+                    "bars", command_code("delisted_bars"),
+                    [dict(code=item, start=start, count=page_size if all_pages else count,
+                          include_raw=include_raw) for item in codes],
+                    workers=workers, collect=all_pages,
+                    max_pages=_native_page_limit(max_pages) if all_pages else None,
+                )
+                return dict(zip(codes, results))
 
             def query(item: str):
                 return self.get(
@@ -55,7 +70,7 @@ class DelistedBarApi(ApiBase):
                     page_size=page_size, max_pages=max_pages,
                 )
 
-            with ThreadPoolExecutor(max_workers=workers) as executor:
+            with self._batch_executor(workers, ThreadPoolExecutor) as executor:
                 return native_module().map_batches(executor, codes, query, workers)
 
         if self._native_services and type(all_pages) is bool and _native_bar_arguments(
@@ -103,6 +118,9 @@ class DelistedBarApi(ApiBase):
             count=count,
             include_raw=include_raw,
         )
+
+
+_NATIVE_DELISTED_BATCH_METHODS = _native_batch_methods(DelistedBarApi)
 
 
 def _validate_period(value: str) -> None:

@@ -1,9 +1,9 @@
-use std::net::ToSocketAddrs;
 use std::time::Duration;
 
 use clap::Parser;
 use eltdx::{OperationOptions, TdxClient};
 
+mod connection_args;
 #[path = "http/gateway.rs"]
 mod gateway;
 
@@ -14,18 +14,16 @@ struct Args {
     host: String,
     #[arg(long, default_value_t = 8000)]
     port: u16,
-    #[arg(long)]
+    #[arg(long, conflicts_with = "tdx_hosts")]
     tdx_host: Option<String>,
-    #[arg(long)]
+    #[arg(long, conflicts_with = "tdx_host")]
     tdx_hosts: Option<String>,
     #[arg(long, default_value_t = 8.0)]
     timeout: f64,
-    #[arg(long)]
-    pool_size: Option<usize>,
-    #[arg(long, default_value_t = 1)]
-    server_count: usize,
-    #[arg(long)]
-    connections_per_server: Option<usize>,
+    #[command(flatten)]
+    connections: connection_args::ConnectionArgs,
+    #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u16).range(1..), help = "Maximum admitted blocking RPCs and subscription workers, excess requests receive 503")]
+    max_concurrent_requests: u16,
     #[arg(long, default_value = "info", value_parser = ["critical", "error", "warning", "info", "debug", "trace"])]
     log_level: String,
 }
@@ -35,30 +33,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args = Args::parse();
     let listener = tokio::net::TcpListener::bind((args.host.as_str(), args.port)).await?;
     let show_startup = matches!(args.log_level.as_str(), "info" | "debug" | "trace");
+    let maximum = args.max_concurrent_requests;
     let client = tokio::task::spawn_blocking(move || {
         let timeout = Duration::try_from_secs_f64(args.timeout)?;
-        let pool_size = match args.connections_per_server {
-            Some(per_server) => args.server_count.checked_mul(per_server),
-            None => Some(args.pool_size.unwrap_or(args.server_count)),
-        }
-        .filter(|size| *size > 0 && args.server_count > 0)
-        .ok_or("invalid pool size or server count")?;
-        let mut builder = TdxClient::builder()
-            .request_timeout(timeout)
-            .pool_size(pool_size);
+        let mut builder = args
+            .connections
+            .apply(TdxClient::builder().request_timeout(timeout), None);
         let candidates = args.tdx_host.as_deref().or(args.tdx_hosts.as_deref());
         if let Some(candidates) = candidates {
-            let mut endpoints = Vec::new();
-            for host in candidates
-                .split(',')
-                .map(str::trim)
-                .filter(|host| !host.is_empty())
-            {
-                endpoints.extend(host.to_socket_addrs()?);
-            }
-            if !endpoints.is_empty() {
-                builder = builder.endpoints(endpoints);
-            }
+            builder = builder.endpoints(connection_args::endpoints(candidates)?);
         }
         let client = builder.build()?;
         client.connect(&OperationOptions::default())?;
@@ -69,8 +52,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     if show_startup {
         eprintln!("eltdx gateway listening on {}", listener.local_addr()?);
+        eprintln!(
+            "eltdx upstream pool capacity {}, selected servers {}, per-host limit {}",
+            client.config().pool_size(),
+            client.config().server_count(),
+            client.config().max_connections_per_host(),
+        );
     }
-    let (router, shutdown) = gateway::router(client.clone());
+    let (router, shutdown) = gateway::router(client.clone(), maximum);
+    let signal = shutdown.clone();
     let server = axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             #[cfg(unix)]
@@ -81,14 +71,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     _ = terminate.recv() => {},
                     _ = tokio::signal::ctrl_c() => {},
                 }
-                shutdown.send_replace(true);
+                signal.signal();
                 return;
             }
             let _ = tokio::signal::ctrl_c().await;
-            shutdown.send_replace(true);
+            signal.signal();
         })
         .await;
+    let drained = shutdown.close().await;
     let closed = tokio::task::spawn_blocking(move || client.close()).await?;
+    drained?;
     server?;
     closed?;
     Ok(())

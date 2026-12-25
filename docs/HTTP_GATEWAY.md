@@ -158,6 +158,12 @@ eltdx-http \
 | `--pool-size` | `1` | 连接池大小兼容参数；需要并发时显式调整 |
 | `--log-level` | `info` | Uvicorn 日志级别 |
 
+### Rust 原生网关的连接配置
+
+当前开发源码中的 Rust `eltdx-http` 已将 `--server-count`、`--connections-per-server` 和候选地址传入 SDK，实际连接按服务器布局分配。连接数可自定义为符合容量约束的正整数，总数和每台数量同时给定时必须一致。例如三台每台五条可用 `--server-count 3 --connections-per-server 5`，三台共七条可用 `--server-count 3 --pool-size 7`。已发布的 `3.4.2` 不包含本节新增入口。
+
+Rust 还提供 `--runtime-workers`、`--max-connections-per-host`、`--connect-concurrency`、`--connect-concurrency-per-host` 和 `--max-connections`。这些参数分别控制网络线程、单台容量、建连并发和跨池总容量。默认普通行情池为 1，建连并发为 1。`--max-concurrent-requests` 默认 4，控制网关准入的业务调用数量。完整布局、默认值和故障切换约束见 [并发与速度配置](concurrency.md#custom-connection-layout)。
+
 网关应保持单进程运行。不要使用多个 Uvicorn worker；每个 worker 都会各自创建一套 `TdxClient` 和连接池。
 
 默认只监听本机。需要让其他机器访问时，应在反向代理或内网网关中配置鉴权、TLS 和访问限制，再修改监听地址。

@@ -98,4 +98,24 @@ def native_module() -> ModuleType:
     return load_native()
 
 
+def _batch_from_dtos(kind, values, *, opening=False, bulk=False):
+    from eltdx._native_models import (
+        response_from_dto,
+        trade_batch_from_dto,
+        trade_opening_from_dto,
+    )
+
+    if kind in ("security_pages", "capital_collect"):
+        return [[response_from_dto(page) for page in pages] for pages in values]
+    if kind == "finance_collect":
+        return [
+            ([response_from_dto(page) for page in pages], missing, recovered)
+            for pages, missing, recovered in values
+        ]
+    convert = trade_opening_from_dto if opening else (
+        trade_batch_from_dto if bulk else response_from_dto
+    )
+    return [convert(value) for value in values]
+
+
 __all__ = ["call_native", "map_native_error", "native_module"]

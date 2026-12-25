@@ -91,7 +91,7 @@ def test_native_minute_batch_keeps_normalized_first_occurrence_order() -> None:
     assert all(value is transport.result for value in result.values())
 
 
-def test_native_minute_explicit_batch_size_retains_original_worker_count(monkeypatch) -> None:
+def test_native_minute_explicit_batch_size_is_capped_by_pool_capacity(monkeypatch) -> None:
     import eltdx.api.minutes as module
 
     workers = []
@@ -113,7 +113,7 @@ def test_native_minute_explicit_batch_size_retains_original_worker_count(monkeyp
     api = MinuteApi(NativeMinutes(), native_services=True)
     api.today(["sh600000", "sh600001", "sh600002"], batch_size=3)
     api.today(["sh600000", "sh600001", "sh600002"])
-    assert workers == [3, 1]
+    assert workers == [1, 1]
 
 
 @pytest.mark.parametrize("method,arguments", [("today", ()), ("history", (20261117,)), ("recent", ())])

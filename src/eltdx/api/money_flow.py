@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
-import json
+import builtins as _builtins
+import json as json
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from threading import Lock
+from contextlib import contextmanager
+from threading import Condition, Lock
 
-from eltdx.exceptions import TransportError
+from eltdx.exceptions import ConnectionClosedError, TransportError
+from eltdx.f10.client import F10Client as _F10Client
 from eltdx.models import MoneyFlowBatch, MoneyFlowBlock
 from eltdx.models.money_flow import FundFlowRangeSeries
 from eltdx.protocol.constants import MAX_KLINE_PAGE_SIZE, TYPE_MONEY_FLOW
-from eltdx.protocol.unit import normalize_code, split_code
+from eltdx.protocol.unit import normalize_code, split_code as split_code
 from eltdx.transport import PooledSocketTransport, SocketTransport
 from eltdx.transport.native import native_module
 
-from .base import ApiBase, _weak_callback
+from .base import ApiBase, _native_batch_methods, _weak_callback
 
 
 #: 单只标的一次故障转移最多试用的备用主机数（避免新股在几十台主机上全试一遍）。
@@ -58,10 +61,10 @@ class _EmptyFailover:
 
         这样「重试次数有上界」和「不因个别标的为空而漏掉其它标的的数据」同时成立。
 
-    ``lock`` 保证多线程批量查询时只有一个线程真正去逐台探测。
+    ``lock`` 保护预算和探测游标，网络请求在锁外执行。
     """
 
-    __slots__ = ("lock", "transport", "host", "probes_left", "cursor")
+    __slots__ = ("lock", "transport", "host", "probes_left", "cursor", "inflight", "generation", "epoch")
 
     def __init__(self, budget: int) -> None:
         self.lock = Lock()
@@ -69,6 +72,9 @@ class _EmptyFailover:
         self.host: str | None = None
         self.probes_left = budget
         self.cursor = 0
+        self.inflight = 0
+        self.generation = None
+        self.epoch = None
 
     def take(self) -> bool:
         """原子地取一个探测配额；返回 ``False`` 表示预算已耗尽。"""
@@ -107,6 +113,13 @@ class MoneyFlowApi(ApiBase):
         self._preferred_transport = None
         self._preferred_host: str | None = None
         self._transport_lock = Lock()
+        self._transport_ready = Condition(self._transport_lock)
+        self._transport_generation = 0
+        self._transport_opening = None
+        self._transport_leases = {}
+        self._probe_generations = {}
+        self._probe_transports = {}
+        self._closed_probes = set()
 
     def _resolve_transport_factory(self):
         """解析 ``transport_factory`` 弱引用；回调已随 client 回收时返回 ``None``。"""
@@ -128,26 +141,90 @@ class MoneyFlowApi(ApiBase):
         return factory()
 
     def _active_transport(self):
-        # 一旦某台主机被证明「真有数据」，后续查询直接用它，避免每次空返回都重探一轮。
-        if self._preferred_transport is not None:
-            return self._preferred_transport
-        factory = self._resolve_transport_factory()
-        if factory is None:
-            return self._transport
         with self._transport_lock:
-            if self._dedicated_transport is None:
-                self._dedicated_transport = factory()
-            return self._dedicated_transport
+            requested_generation = self._transport_generation
+        factory = self._resolve_transport_factory()
+        while True:
+            with self._transport_ready:
+                if requested_generation != self._transport_generation:
+                    raise ConnectionClosedError("money-flow transport closed during initialization")
+                if self._preferred_transport is not None:
+                    return self._preferred_transport
+                if factory is None:
+                    return self._transport
+                if self._dedicated_transport is not None:
+                    return self._dedicated_transport
+                if self._transport_opening is not None:
+                    self._transport_ready.wait()
+                    continue
+                generation = self._transport_generation
+                self._transport_opening = generation
+            try:
+                transport = factory()
+            except BaseException:
+                with self._transport_ready:
+                    if self._transport_opening == generation:
+                        self._transport_opening = None
+                    self._transport_ready.notify_all()
+                raise
+            with self._transport_ready:
+                if self._transport_opening == generation:
+                    self._transport_opening = None
+                self._transport_ready.notify_all()
+                if generation == self._transport_generation:
+                    self._dedicated_transport = transport
+                    return transport
+            _close_quietly(transport)
+            raise ConnectionClosedError("money-flow transport closed during initialization")
+
+    @contextmanager
+    def _lease_transport(self, transport, generation):
+        with self._transport_lock:
+            acquired = generation is None or generation == self._transport_generation
+            if acquired:
+                identity = id(transport)
+                self._transport_leases[identity] = self._transport_leases.get(identity, 0) + 1
+        try:
+            yield transport if acquired else None
+        finally:
+            if acquired:
+                with self._transport_lock:
+                    remaining = self._transport_leases[identity] - 1
+                    if remaining:
+                        self._transport_leases[identity] = remaining
+                    else:
+                        del self._transport_leases[identity]
 
     def close(self) -> None:
-        with self._transport_lock:
-            if self._dedicated_transport is not None:
-                self._dedicated_transport.close()
-                self._dedicated_transport = None
-            if self._preferred_transport is not None:
-                self._preferred_transport.close()
-                self._preferred_transport = None
+        closing = {}
+        with self._transport_ready:
+            self._transport_generation += 1
+            for transport in (self._dedicated_transport, self._preferred_transport):
+                if transport is None:
+                    continue
+                identity = id(transport)
+                closing[identity] = transport
+            for identity, transport in self._probe_transports.items():
+                if identity not in self._closed_probes:
+                    closing[identity] = transport
+                    self._closed_probes.add(identity)
+            self._dedicated_transport = None
+            self._preferred_transport = None
             self._preferred_host = None
+            self._transport_opening = None
+            self._transport_ready.notify_all()
+        failure = None
+        for transport in closing.values():
+            try:
+                transport.close()
+            except BaseException as error:
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
+
+    def _close(self):
+        self.close()
 
     def daily(
         self,
@@ -159,6 +236,8 @@ class MoneyFlowApi(ApiBase):
         _validate_batch_size(batch_size)
         if isinstance(code, str):
             failover = _EmptyFailover(_MAX_PROBES_PER_CODE)
+            with self._transport_lock:
+                failover.epoch = self._transport_generation
             return self._single(code, include_raw=include_raw, failover=failover)
 
         codes = [normalize_code(item) for item in code]
@@ -169,7 +248,35 @@ class MoneyFlowApi(ApiBase):
         # 认定后续票也不用试备用主机（那是标级事实，不能跨票推广）。
         budget = min(len(codes), _BUDGET_CODE_CAP) * _MAX_PROBES_PER_CODE
         failover = _EmptyFailover(budget)
-        with ThreadPoolExecutor(max_workers=workers) as executor:
+        with self._transport_lock:
+            failover.epoch = self._transport_generation
+        if type(include_raw) is bool and self._can_native_batch(
+            MoneyFlowApi, _NATIVE_MONEY_FLOW_BATCH_METHODS, ThreadPoolExecutor,
+        ):
+            transport = self._active_transport()
+            if self._can_native_batch(
+                MoneyFlowApi, _NATIVE_MONEY_FLOW_BATCH_METHODS, ThreadPoolExecutor,
+                transport=transport,
+            ):
+                with self._lease_transport(transport, failover.epoch) as leased:
+                    if leased is None:
+                        raise ConnectionClosedError("money-flow request interrupted by close")
+                    responses = leased._sdk_batch(
+                        "money_flow", TYPE_MONEY_FLOW,
+                        [dict(code=item, include_raw=include_raw) for item in codes],
+                        workers=_batch_workers(leased, len(codes), batch_size),
+                    )
+                blocks = []
+                for item, response in zip(codes, responses):
+                    response = self._finish_daily(item, response, include_raw=include_raw, failover=failover)
+                    if isinstance(response, MoneyFlowBlock):
+                        blocks.append(response)
+                    elif isinstance(response, MoneyFlowBatch):
+                        blocks.extend(response.blocks)
+                    else:
+                        return response
+                return MoneyFlowBatch(tuple(blocks))
+        with self._batch_executor(workers, ThreadPoolExecutor) as executor:
             custom, response = native_module().map_money_flow(
                 executor, codes,
                 lambda item: self._single(item, include_raw=include_raw, failover=failover),
@@ -180,9 +287,17 @@ class MoneyFlowApi(ApiBase):
         return MoneyFlowBatch(tuple(response))
 
     def _single(self, code: str, *, include_raw: bool, failover: _EmptyFailover | None = None):
-        response = self._execute_daily(self._active_transport(),
-            TYPE_MONEY_FLOW, {"code": code, "include_raw": include_raw}
-        )
+        with self._transport_lock:
+            generation = self._transport_generation
+        transport = self._active_transport()
+        with self._lease_transport(transport, generation) as leased:
+            if leased is None:
+                raise ConnectionClosedError("money-flow request interrupted by close")
+            response = self._execute_daily(leased, TYPE_MONEY_FLOW,
+                                           {"code": code, "include_raw": include_raw})
+        return self._finish_daily(code, response, include_raw=include_raw, failover=failover)
+
+    def _finish_daily(self, code, response, *, include_raw, failover):
         blocks = getattr(response, "blocks", None)
         if blocks is None:
             # 形状不是我们认识的批量响应 —— 这**不是**「空数据」，原样返回、不触发故障转移。
@@ -224,7 +339,7 @@ class MoneyFlowApi(ApiBase):
             count: 客户端切片条数，``None`` 表示 ``start`` 之后的全部；非空时上限
                 ``800``（与 K 线同一页大小）。
             include_raw: 是否保留 ``raw_payload``（网关响应重新序列化后的紧凑 JSON 字节）。
-            batch_size: 传入代码序列时的最大并发；实际并发不超过连接池容量。
+            batch_size: 传入代码序列时的最大并发；实际并发不超过 F10 max_concurrency。
 
         Returns:
             单只代码返回 :class:`~eltdx.models.money_flow.FundFlowRangeSeries`；代码序列
@@ -255,8 +370,24 @@ class MoneyFlowApi(ApiBase):
         codes = [normalize_code(item) for item in code]
         if not codes:
             raise ValueError("codes must not be empty")
-        workers = _batch_workers(self._transport, len(codes), batch_size)
-        with ThreadPoolExecutor(max_workers=workers) as executor:
+        capacity = 4
+        f10 = None
+        if self._f10_factory is not None:
+            f10 = self._resolve_f10()
+            capacity = getattr(f10, "max_concurrency", 4)
+        if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity <= 0:
+            capacity = 4
+        workers = min(len(codes), batch_size, capacity)
+        if (type(days) is int and type(start) is int
+                and (count is None or type(count) is int)
+                and type(include_raw) is bool and self._can_native_history_batch(f10)):
+            f10._http_pool.ensure_open()
+            if f10._native_history_batch is None:
+                f10._native_history_batch = native_module().NativeHistoryBatch(capacity)
+            return f10._native_history_batch.run(
+                f10, codes, days, start, count, include_raw, workers, globals(),
+            )
+        with self._batch_executor(workers, ThreadPoolExecutor, capacity=capacity, channel="f10") as executor:
             return native_module().map_batches(
                 executor, codes,
                 lambda item: self._single_history(
@@ -264,6 +395,31 @@ class MoneyFlowApi(ApiBase):
                 ),
                 workers,
             )
+
+    def _can_native_history_batch(self, f10):
+        from eltdx.client import TdxClient, _NATIVE_F10_PROVIDER
+
+        if (type(self) is not MoneyFlowApi or not self._native_services
+                or type(f10) is not _F10Client or ThreadPoolExecutor is not _NATIVE_HISTORY_EXECUTOR):
+            return False
+        if any(
+            getattr(getattr(self, name), "__func__", None) is not original
+            for name, original in _NATIVE_HISTORY_API_METHODS.items()
+        ):
+            return False
+        factory = self._f10_factory() if self._f10_factory is not None else None
+        if (getattr(factory, "__func__", None) is not _NATIVE_F10_PROVIDER
+                or type(getattr(factory, "__self__", None)) is not TdxClient):
+            return False
+        return all(
+            getattr(getattr(f10, name), "__func__", None) is original
+            for name, original in _NATIVE_HISTORY_F10_METHODS.items()
+        ) and all(
+            globals().get(name, getattr(_builtins, name, None)) is original
+            for name, original in _NATIVE_HISTORY_GLOBALS.items()
+        ) and json.dumps is _NATIVE_HISTORY_DUMPS and (
+            _NATIVE_HISTORY_F10_SCOPE.get("list", _builtins.list) is _NATIVE_HISTORY_LIST
+        )
 
     def _single_history(
         self,
@@ -305,56 +461,76 @@ class MoneyFlowApi(ApiBase):
         candidates = self._candidate_hosts
         total = len(candidates)
         with failover.lock:
-            if (self._native_services and type(self) is MoneyFlowApi
-                    and type(failover) is _EmptyFailover
-                    and type(failover.cursor) is int and 0 <= failover.cursor <= 0xFFFFFFFF
-                    and _MAX_PROBES_PER_CODE == 3):
-                return native_module().recover_money_flow(
-                    self, code, include_raw, failover, candidates, _close_quietly, TransportError
-                )
-            if failover.transport is not None:
-                result = self._query(failover.transport, code, include_raw)
-                if result is not None:
-                    # 本批已经找到过「真有数据」的主机，直接复用，不再开新连接。
-                    return result
-                # 已选主机对**这只票**为空 —— 这仍是标级事实，推不出「它对这只票
-                # 之外的所有票都空」，更推不出「其他候选主机对这只票也空」。
-                # 直接返回会漏数据（复现：批量查两只只回第一只，单查第二只却有）。
-                # 继续按剩余预算试其他候选主机。
-            start = failover.cursor % total
+            selected = failover.transport
+            selected_generation = failover.generation
+            epoch = failover.epoch
+        with self._transport_lock:
+            recovery_generation = self._transport_generation if epoch is None else epoch
+            if recovery_generation != self._transport_generation:
+                return None
+        query = self._native_recovery_query if self._native_services else self._query
+        if selected is not None:
+            with self._lease_transport(selected, selected_generation) as leased:
+                if leased is not None:
+                    result = query(leased, code, include_raw)
+                    if result is not None:
+                        return result
+        with failover.lock:
+            start = (failover.cursor + failover.inflight) % total
+            failover.inflight += 1
+        try:
             for step in range(min(_MAX_PROBES_PER_CODE, total)):
-                if not failover.take():
-                    return None
+                with failover.lock:
+                    if not failover.take():
+                        return None
+                    selected_host = failover.host
+                with self._transport_lock:
+                    if recovery_generation != self._transport_generation:
+                        return None
+                    preferred_host = self._preferred_host
+                    generation = self._transport_generation
                 host = candidates[(start + step) % total]
-                if host == self._preferred_host:
-                    continue  # 已知它对当前数据也空，跳过
-                if host == failover.host:
-                    continue  # 本批已选主机刚对这只票试过且为空，别重复试
+                if host == preferred_host or host == selected_host:
+                    continue
                 transport = self._open_host_transport(host)
                 if transport is None:
                     continue
-                try:
-                    result = self._query(transport, code, include_raw)
-                except TransportError:
-                    # 单台主机连不上/超时不该拖垮整个查询，换下一台。
+                with self._transport_lock:
+                    current = generation == self._transport_generation
+                    if current:
+                        self._probe_generations[id(transport)] = generation
+                        self._probe_transports[id(transport)] = transport
+                if not current:
                     _close_quietly(transport)
-                    continue
-                if result is not None:
-                    adopted = self._adopt(host, transport)
-                    if adopted:
-                        failover.transport = transport
-                        failover.host = host
-                    else:
-                        # 已有首选连接（并发下被别的线程抢先认下）：查询结果照常返回，
-                        # 但这条连接不归本对象所有，必须由我们关掉，否则泄漏。
+                    return None
+                adopted = False
+                try:
+                    try:
+                        result = query(transport, code, include_raw)
+                    except TransportError:
+                        continue
+                    if result is not None:
+                        adopted = self._adopt(host, transport)
+                        if adopted:
+                            with failover.lock:
+                                failover.transport = transport
+                                failover.host = host
+                                failover.generation = generation
+                        return result
+                finally:
+                    with self._transport_lock:
+                        self._probe_generations.pop(id(transport), None)
+                        self._probe_transports.pop(id(transport), None)
+                        closed = id(transport) in self._closed_probes
+                        self._closed_probes.discard(id(transport))
+                    if not adopted and not closed:
                         _close_quietly(transport)
-                    return result
-                # 这台对当前标的是空的：换下一台。**不**把它当作「所有主机都空」的结论，
-                # 下一只标的重试时仍会从轮转后的起点继续试。
-                _close_quietly(transport)
-            # 起点推进一格，让下一只标的换一批主机试。
-            failover.cursor = (start + 1) % total
+            with failover.lock:
+                failover.cursor = (start + 1) % total
             return None
+        finally:
+            with failover.lock:
+                failover.inflight -= 1
 
     def _adopt(self, host: str, transport) -> bool:
         """记住这台有数据的主机（仅进程内，不落盘；``close()`` 会释放）。
@@ -365,8 +541,10 @@ class MoneyFlowApi(ApiBase):
         """
 
         with self._transport_lock:
-            if self._preferred_transport is not None:
+            if self._probe_generations.get(id(transport), self._transport_generation) != self._transport_generation:
                 return False
+            if self._preferred_transport is not None:
+                return self._preferred_transport is transport
             self._preferred_transport = transport
             self._preferred_host = host
             return True
@@ -416,6 +594,24 @@ class MoneyFlowApi(ApiBase):
 
 
 _ORIGINAL_MONEY_FLOW_QUERY = MoneyFlowApi._query
+_NATIVE_MONEY_FLOW_BATCH_METHODS = _native_batch_methods(MoneyFlowApi)
+_NATIVE_HISTORY_EXECUTOR = ThreadPoolExecutor
+_NATIVE_HISTORY_DUMPS = json.dumps
+_NATIVE_HISTORY_API_METHODS = {
+    name: getattr(MoneyFlowApi, name)
+    for name in ("history", "_single_history", "_resolve_f10", "_can_native_history_batch")
+}
+_NATIVE_HISTORY_F10_METHODS = {
+    name: getattr(_F10Client, name) for name in ("params", "call", "_post")
+}
+_NATIVE_HISTORY_F10_SCOPE = _F10Client.call.__globals__
+_NATIVE_HISTORY_LIST = _builtins.list
+_NATIVE_HISTORY_GLOBALS = {
+    "json": json, "split_code": split_code, "FundFlowRangeSeries": FundFlowRangeSeries,
+    "normalize_code": normalize_code,
+    "F10_HISTORY_ENTRY": F10_HISTORY_ENTRY,
+    "str": _builtins.str, "tuple": _builtins.tuple, "reversed": _builtins.reversed,
+}
 
 
 def _close_quietly(transport) -> None:

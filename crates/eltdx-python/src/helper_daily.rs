@@ -4,6 +4,61 @@ use pyo3::exceptions::{PyAttributeError, PyException, PyTypeError, PyValueError}
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 
+#[pyclass]
+struct PriorCloseQuery {
+    getter: Py<PyAny>,
+    target: Py<PyAny>,
+}
+
+#[pymethods]
+impl PriorCloseQuery {
+    fn __call__(&self, py: Python<'_>, code: Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        daily_prior_close(
+            py,
+            self.getter.bind(py).clone(),
+            self.target.bind(py).clone(),
+            code,
+        )
+    }
+}
+
+fn previous_close_map(
+    py: Python<'_>,
+    helper: &Bound<'_, PyAny>,
+    codes: &Bound<'_, PyAny>,
+    target: &Bound<'_, PyAny>,
+) -> PyResult<Py<PyAny>> {
+    let method = helper.getattr("_kline_previous_close_map")?;
+    let original = py
+        .import("eltdx.helpers.core")?
+        .getattr("HelperApi")?
+        .getattr("_kline_previous_close_map")?;
+    let function = get(&method, "__func__")?;
+    if !function.is(&original)
+        || !get(&function, "__qualname__")?.eq("HelperApi._kline_previous_close_map")?
+    {
+        return Ok(method.call1((codes, target))?.unbind());
+    }
+    let client = helper.getattr("_client")?;
+    let getter = get(&get(&client, "bars")?, "get")?;
+    if getter.is_none() {
+        return Ok(PyDict::new(py).into_any().unbind());
+    }
+    let query = Py::new(
+        py,
+        PriorCloseQuery {
+            getter: getter.unbind(),
+            target: target.clone().unbind(),
+        },
+    )?;
+    let jobs = PyList::empty(py);
+    for code in codes.try_iter()? {
+        jobs.append((query.clone_ref(py), (code?,), PyDict::new(py)))?;
+    }
+    let responses = crate::batch::call_results(py, &client, &jobs, false)?;
+    daily_reference_map(py, responses)
+}
+
 fn get<'py>(object: &Bound<'py, PyAny>, name: &str) -> PyResult<Bound<'py, PyAny>> {
     object
         .py()
@@ -351,7 +406,7 @@ pub fn helper_daily_limits(
         .getattr("_client")?
         .getattr("workdays")?
         .call_method1("previous_workday", (&target,))?;
-    let bars = helper.call_method1("_kline_previous_close_map", (&codes, &target))?;
+    let bars = previous_close_map(py, &helper, &codes, &target)?.into_bound(py);
     let finance = helper.call_method1("_finance_map", (&codes,))?;
     let events = helper.call_method1("_today_capital_change_map", (&codes, &target))?;
     let phases = PyDict::new(py);

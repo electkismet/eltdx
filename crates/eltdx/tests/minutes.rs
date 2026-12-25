@@ -4,7 +4,8 @@
 mod hq_server;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use eltdx::types::{AuxKind, AuxValues, MarketDateChoice, MinuteQuery, SparklineQuery};
 use eltdx::{
@@ -215,6 +216,7 @@ fn current_date_is_resolved_once_for_duplicate_batch_occurrences(
     let client = TdxClient::builder()
         .clock(clock)
         .endpoints(vec![server.address])
+        .pool_size(2)
         .heartbeat_interval(None)
         .build()?;
     client.minutes().history(
@@ -250,6 +252,104 @@ fn current_date_is_resolved_once_for_duplicate_batch_occurrences(
     );
     client.close()?;
     server.finish()?;
+    Ok(())
+}
+
+#[test]
+fn many_methods_prepare_all_markets_before_overlapping_reads(
+) -> Result<(), Box<dyn std::error::Error>> {
+    for method in 0..3 {
+        let prepared_markets = Arc::new(AtomicUsize::new(0));
+        let arrivals = Arc::new((Mutex::new(0_usize), Condvar::new()));
+        let observed_markets = Arc::clone(&prepared_markets);
+        let observed_arrivals = Arc::clone(&arrivals);
+        let server = Server::start(move |request| match request.msg_type {
+            0x044d => {
+                let market = usize::from(request.data[0]);
+                if directory_offset(request) == 0 {
+                    if market == 1 {
+                        directory(&[("600000", 2)])
+                    } else {
+                        directory(&[("000002", 3)])
+                    }
+                } else {
+                    observed_markets.fetch_or(1 << market, Ordering::SeqCst);
+                    directory(&[])
+                }
+            }
+            0x0537 | 0x0fb4 | 0x0feb => {
+                assert_eq!(observed_markets.load(Ordering::SeqCst), 3);
+                let (entered, ready) = &*observed_arrivals;
+                let mut entered = entered.lock().unwrap();
+                *entered += 1;
+                ready.notify_all();
+                let (entered, _) = ready
+                    .wait_timeout_while(entered, Duration::from_secs(1), |entered| *entered < 2)
+                    .unwrap();
+                assert!(*entered >= 2, "stock reads must overlap");
+                let mut payload = match request.msg_type {
+                    0x0537 => vec![0, 0, 0, 0],
+                    0x0fb4 => empty_history(),
+                    _ => empty_recent(),
+                };
+                payload[0] = 1;
+                payload.extend_from_slice(&[10, 12, 3]);
+                payload
+            }
+            other => panic!("unexpected command {other:#x}"),
+        })?;
+        let client = TdxClient::builder()
+            .endpoints(vec![server.address])
+            .pool_size(2)
+            .max_connections(2)
+            .heartbeat_interval(None)
+            .build()?;
+        let ids = [id("sh600000"), id("sz000002"), id("sh600000")];
+        let date = TradingDate::new(2026, 11, 15)?;
+        let options = OperationOptions::default().with_raw(eltdx::RawPolicy::RetainWire);
+        let service = client.minutes();
+        let batch = match method {
+            0 => service.today_many(&ids, &options)?,
+            1 => service.history_many(&ids, date, &options)?,
+            2 => service.recent_many(
+                &ids,
+                &MinuteQuery::new().with_date(MarketDateChoice::Date(date))?,
+                &options,
+            )?,
+            _ => unreachable!(),
+        };
+        assert_eq!(batch.len(), ids.len());
+        for (index, item) in batch.items().iter().enumerate() {
+            assert_eq!(item.input_index(), index);
+            assert_eq!(item.security(), &ids[index]);
+            let eltdx::BatchItemState::Present(series) = item.state() else {
+                panic!("each stock occurrence must be present");
+            };
+            assert_eq!(series.id(), &ids[index]);
+            assert_eq!(series.points().len(), 1);
+            assert_eq!(
+                series.points()[0].price().value(),
+                eltdx::NumericValue::ScaledInteger {
+                    value: 10,
+                    scale: if index == 1 { 3 } else { 2 },
+                }
+            );
+            if method != 0 {
+                assert_eq!(series.trading_date(), Some(date));
+            }
+            assert_eq!(
+                series.meta().source().metadata_version(),
+                batch.meta().source().metadata_version()
+            );
+        }
+        let raw = batch.meta().raw().unwrap();
+        assert_eq!(raw.payloads().len(), ids.len());
+        assert_eq!(raw.wire_frames().unwrap().len(), ids.len());
+        assert_eq!(raw.row_ranges().len(), ids.len());
+        assert_eq!(*arrivals.0.lock().unwrap(), ids.len());
+        client.close()?;
+        server.finish()?;
+    }
     Ok(())
 }
 

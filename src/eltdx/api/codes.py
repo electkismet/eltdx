@@ -8,7 +8,9 @@ from eltdx.models.security import SecurityCode
 from eltdx.protocol.commands import command_code
 from eltdx.protocol.constants import DEFAULT_CODE_PAGE_SIZE, MAX_CODE_PAGE_SIZE
 
-from .base import ApiBase
+from .base import ApiBase, _native_batch_methods
+from ._scheduling import call_results
+from . import _scheduling
 
 
 class CodeApi(ApiBase):
@@ -84,8 +86,26 @@ class CodeApi(ApiBase):
 
     def all_markets(self) -> builtins.list:
         items = []
-        for market in ("sh", "sz", "bj"):
-            items.extend(self.all(market))
+        compatible, sink = self._native_batch_sink()
+        if compatible and self._can_native_batch(
+            CodeApi, _NATIVE_CODE_BATCH_METHODS, _scheduling.ThreadPoolExecutor,
+        ):
+            markets = ("sh", "sz", "bj")
+            capacity = getattr(self._transport, "pool_size", 1)
+            responses = self._transport._sdk_batch(
+                "security_pages", command_code("security_list"),
+                [dict(market=market, page_size=DEFAULT_CODE_PAGE_SIZE) for market in markets],
+                workers=min(len(markets), capacity),
+            )
+            for pages in responses:
+                for page in pages:
+                    if sink is not None:
+                        sink(page)
+                    items.extend(page)
+            return items
+        jobs = [(self.all, (market,), {}) for market in ("sh", "sz", "bj")]
+        for rows in call_results(self, jobs):
+            items.extend(rows)
         return items
 
     def all_stocks(self) -> builtins.list[str]:
@@ -141,16 +161,30 @@ class CodeApi(ApiBase):
         if not rows:
             return []
         result = []
-        for start in range(0, len(rows), 80):
-            if self._native_services:
-                result.extend(self._transport.sdk_suspended(
-                    [item.full_code for item in rows[start : start + 80]],
-                ))
-                continue
-            quotes = self._execute(
-                "legacy_quotes",
-                codes=[item.full_code for item in rows[start : start + 80]],
+        if self._can_native_batch(CodeApi, _NATIVE_CODE_BATCH_METHODS, _scheduling.ThreadPoolExecutor):
+            payloads = [
+                dict(codes=[item.full_code for item in rows[start:start + 80]])
+                for start in range(0, len(rows), 80)
+            ]
+            responses = self._transport._sdk_batch(
+                "quotes", command_code("legacy_quotes"), payloads,
+                workers=min(len(payloads), getattr(self._transport, "pool_size", 1)),
             )
+            return [
+                quote.full_code for quotes in responses for quote in quotes
+                if int(quote.trading_status_raw) & 0x20
+            ]
+        jobs = []
+        for start in range(0, len(rows), 80):
+            codes = [item.full_code for item in rows[start : start + 80]]
+            if self._native_services:
+                jobs.append((self._transport.sdk_suspended, (codes,), {}))
+            else:
+                jobs.append((self._execute, ("legacy_quotes",), {"codes": codes}))
+        for quotes in call_results(self, jobs):
+            if self._native_services:
+                result.extend(quotes)
+                continue
             for quote in quotes or ():
                 if int(getattr(quote, "trading_status_raw", 0)) & 0x20:
                     result.append(quote.full_code)
@@ -164,6 +198,20 @@ class CodeApi(ApiBase):
         if self._native_services:
             return self._transport.sdk_security_request(command_code(name), payload)
         return self._execute(name, **payload)
+
+    def _native_batch_sink(self):
+        sink = self._metadata_sink() if self._metadata_sink is not None else None
+        if sink is None:
+            return True, None
+        from eltdx.client import TdxClient, _NATIVE_PRICE_METHODS
+
+        owner = getattr(sink, "__self__", None)
+        return (
+            type(owner) is TdxClient
+            and getattr(sink, "__func__", None) is _NATIVE_PRICE_METHODS["_cache_security_rows"]
+            and getattr(owner._cache_security_rows, "__func__", None) is _NATIVE_PRICE_METHODS["_cache_security_rows"],
+            sink,
+        )
 
     def _native_selection(self, rows, selection: str, *, identifiers: bool = False):
         # Preserve arbitrary custom row attributes/equality/iteration semantics.
@@ -195,6 +243,9 @@ class CodeApi(ApiBase):
         if selection == "indices":
             return [item for item in rows if item.category == "index"]
         return [item for item in rows if _is_st_name(getattr(item, "name", ""))]
+
+
+_NATIVE_CODE_BATCH_METHODS = _native_batch_methods(CodeApi)
 
 
 def _validate_page_size(value: int) -> None:

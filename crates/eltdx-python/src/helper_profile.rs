@@ -1,5 +1,4 @@
 //! Legacy helper orchestration retains Python identity, cache keys and hooks.
-use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PySet, PySlice, PyTuple};
 
@@ -163,15 +162,32 @@ pub fn helper_security_map(
     let sorted = builtins.getattr("sorted")?.call1((markets,))?;
     let cache = helper.getattr("_security_cache")?;
     let result = PyDict::new(py);
+    let jobs = PyList::empty(py);
+    let cached = PyDict::new(py);
+    let client = helper.getattr("_client")?;
+    for market in sorted.try_iter()? {
+        let market = market?;
+        let rows = cache.call_method1("get", (&market,))?;
+        cached.set_item(&market, &rows)?;
+        if rows.is_none() {
+            jobs.append((
+                client.getattr("codes")?.getattr("all")?,
+                (market,),
+                PyDict::new(py),
+            ))?;
+        }
+    }
+    let mut responses = crate::batch::call_results(py, &client, &jobs, false)?.try_iter()?;
     for market in sorted.try_iter()? {
         py.check_signals()?;
         let market = market?;
-        let mut rows = cache.call_method1("get", (&market,))?;
+        let mut rows = cached
+            .get_item(&market)?
+            .ok_or_else(|| pyo3::exceptions::PyKeyError::new_err("missing cached market"))?;
         if rows.is_none() {
-            let source = helper
-                .getattr("_client")?
-                .getattr("codes")?
-                .call_method1("all", (&market,))?;
+            let source = responses.next().transpose()?.ok_or_else(|| {
+                pyo3::exceptions::PyRuntimeError::new_err("missing security response")
+            })?;
             rows = builtins.getattr("tuple")?.call1((source,))?;
             cache.set_item(&market, &rows)?;
         }
@@ -215,19 +231,16 @@ pub fn helper_finance_map(
     if batch.is_none() {
         let records = PyList::empty(py);
         let indices = (0..codes.len()?).collect::<Vec<_>>();
+        let jobs = PyList::empty(py);
         for chunk in eltdx::__python_compat::full_quote_chunks(&indices) {
             py.check_signals()?;
             let start = chunk[0] as isize;
-            let page = match codes
-                .get_item(PySlice::new(py, start, start + chunk.len() as isize, 1))
-                .and_then(|part| getter.call1((part,)))
-            {
-                Ok(page) => page,
-                Err(error) if error.is_instance_of::<PyException>(py) => continue,
-                Err(error) => return Err(error),
-            };
-            // Only the request is optional: malformed records still fail and
-            // must not turn into a successfully cached partial result.
+            let part = codes.get_item(PySlice::new(py, start, start + chunk.len() as isize, 1))?;
+            jobs.append((getter.clone(), (part,), PyDict::new(py)))?;
+        }
+        let client = helper.getattr("_client")?;
+        for page in crate::batch::call_results(py, &client, &jobs, true)?.try_iter()? {
+            let page = page?;
             let values = get(&page, "records")?;
             if values.is_truthy()? {
                 records.call_method1("extend", (values,))?;
@@ -258,14 +271,30 @@ pub fn helper_profile(
     by_code: Bound<'_, PyAny>,
     builder: Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
-    let quotes = by_code.call1((helper.call_method1("full_quotes", (&codes,))?,))?;
-    let securities = if include_security.is_truthy()? {
-        helper.call_method1("_security_map", (&codes,))?
+    let jobs = PyList::empty(py);
+    jobs.append((helper.getattr("full_quotes")?, (&codes,), PyDict::new(py)))?;
+    let security_enabled = include_security.is_truthy()?;
+    if security_enabled {
+        jobs.append((helper.getattr("_security_map")?, (&codes,), PyDict::new(py)))?;
+    }
+    let finance_enabled = include_finance.is_truthy()?;
+    if finance_enabled {
+        jobs.append((helper.getattr("_finance_map")?, (&codes,), PyDict::new(py)))?;
+    }
+    let client = helper.getattr("_client")?;
+    let responses = crate::batch::call_results(py, &client, &jobs, false)?;
+    let responses = py
+        .import("builtins")?
+        .getattr("list")?
+        .call1((responses,))?;
+    let quotes = by_code.call1((responses.get_item(0)?,))?;
+    let securities = if security_enabled {
+        responses.get_item(1)?
     } else {
         PyDict::new(py).into_any()
     };
-    let finances = if include_finance.is_truthy()? {
-        helper.call_method1("_finance_map", (&codes,))?
+    let finances = if finance_enabled {
+        responses.get_item(1 + usize::from(security_enabled))?
     } else {
         PyDict::new(py).into_any()
     };

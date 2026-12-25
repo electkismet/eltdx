@@ -68,14 +68,70 @@ use eltdx_protocol::{CommandRequest, RecordRange};
 use eltdx_runtime::engine::Engine;
 
 use crate::config::ClientConfig;
-use crate::error::{Error, ErrorKind, Result};
+use crate::error::{Error, ErrorKind, Result, TimeoutPhase};
 use crate::hq::decode::DecodedReply;
 use crate::metadata::MetadataSnapshot;
-use crate::operation::OperationContext;
+use crate::operation::{OperationContext, WorkLimits};
 use crate::types::{
     Diagnostic, EnrichmentStatus, HqMarket, PageCursor, RawData, RawPolicy, ResultMeta, SecurityId,
     SourceStamp,
 };
+
+pub(crate) fn retry_collection<T>(
+    context: &OperationContext,
+    maximum_restarts: Option<usize>,
+    mut attempt: impl FnMut(&OperationContext) -> Result<T>,
+) -> Result<T> {
+    let mut last_connection_failure = None;
+    let mut restarts = 0;
+    let mut attempt_context = context.clone();
+    loop {
+        match attempt(&attempt_context) {
+            Ok(value) => return Ok(value),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::Connection | ErrorKind::PinLost | ErrorKind::Timeout
+                ) =>
+            {
+                context.check_boundary(TimeoutPhase::Admission)?;
+                if maximum_restarts.is_some_and(|maximum| restarts >= maximum) {
+                    return Err(error);
+                }
+                last_connection_failure = Some(error);
+                if let Err(limit) = context.charge_extra_attempt() {
+                    return Err(last_connection_failure
+                        .take()
+                        .map_or(limit.clone(), |root| limit.with_source(root)));
+                }
+                restarts += 1;
+                attempt_context = context.for_recovery_attempt();
+            }
+            Err(error) if error.kind() == ErrorKind::LimitExceeded => {
+                return Err(
+                    last_connection_failure.map_or(error.clone(), |root| error.with_source(root))
+                );
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+pub(crate) fn collection_work_limits(
+    item_count: usize,
+    max_pages: usize,
+    max_records: usize,
+    extra_attempt_budget: usize,
+) -> WorkLimits {
+    let maximum_runs = item_count.saturating_add(extra_attempt_budget);
+    WorkLimits {
+        pages: std::num::NonZeroUsize::new(
+            maximum_runs.saturating_mul(max_pages.saturating_sub(1)),
+        ),
+        records: Some(maximum_runs.saturating_mul(max_records)),
+        bytes: None,
+    }
+}
 
 #[derive(Clone, Debug)]
 struct ServiceSource {
@@ -366,7 +422,7 @@ fn endpoint_engine(
     }
     // An endpoint-bound Engine cannot silently fail over to a different source.
     let engine = executor.owner().endpoint_engine(base, endpoint, || {
-        crate::client::engine_with_hosts(config, vec![endpoint.to_owned()])
+        crate::client::engine_for_endpoint(config, endpoint.to_owned(), false)
     })?;
     executor.register_engine(engine.clone())?;
     Ok(engine)

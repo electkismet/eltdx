@@ -57,6 +57,7 @@ mod request;
 mod resource;
 mod response;
 mod service;
+mod service_batch;
 mod stats;
 mod subscription;
 mod transport;
@@ -536,6 +537,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         money_flow_history::money_flow_history,
         module
     )?)?;
+    module.add_class::<money_flow_history::NativeHistoryBatch>()?;
     module.add_function(wrap_pyfunction!(corporate::collect_capital, module)?)?;
     module.add_function(wrap_pyfunction!(corporate::recover_finance, module)?)?;
     module.add_function(wrap_pyfunction!(corporate::assemble_finance, module)?)?;

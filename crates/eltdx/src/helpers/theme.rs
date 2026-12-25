@@ -310,11 +310,25 @@ impl HelperService {
             .try_reserve(ladder.rows().len())
             .map_err(allocation_error)?;
         let mut failures = Vec::new();
-        for row in ladder.rows() {
+        let helper = self.clone();
+        let records = query.topic_records;
+        let queries = ladder.rows().iter().map(|row| row.id().clone()).collect();
+        let topics = crate::scheduling::map_ordered(
+            &std::sync::Arc::new(context.clone()),
+            self.f10.config().max_concurrency().get(),
+            queries,
+            move |_, id: SecurityId, context| {
+                let query = StockTopicsQuery::new(id.into()).with_max_records(records);
+                let result = helper.stock_topics_in_context(&query, context);
+                if let Err(error) = &result {
+                    optional_topic_failure(context, error)?;
+                }
+                Ok(result)
+            },
+        )?;
+        for (row, topic_result) in ladder.rows().iter().zip(topics) {
             context.check_boundary(TimeoutPhase::Aggregate)?;
-            let query_topics = StockTopicsQuery::new(row.id().clone().into())
-                .with_max_records(query.topic_records);
-            let (result, failure) = match self.stock_topics_in_context(&query_topics, &context) {
+            let (result, failure) = match topic_result {
                 Ok(result) => {
                     metas.try_reserve(1).map_err(allocation_error)?;
                     metas.push(result.meta().clone());

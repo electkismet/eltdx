@@ -26,6 +26,10 @@ use crate::session::SessionOwner;
 use crate::types::HqMarket;
 use crate::{CancellationToken, RawPolicy};
 
+const LEGACY_COLLECTION_RESTART_LIMIT: usize = 3;
+
+pub use crate::scheduling::{LegacyServicePool, PendingService as LegacyServiceTask};
+
 pub use crate::adjustment::factors::legacy_adjustment_factors;
 pub use crate::calendar::index::{
     calendar_contains, calendar_days, calendar_neighbor, calendar_window, legacy_weekday,
@@ -101,6 +105,19 @@ pub struct LegacyExecutor {
 }
 
 impl LegacyExecutor {
+    pub fn start_service<Output: Send + 'static>(
+        &self,
+        action: impl FnOnce() -> Result<Output> + Send + 'static,
+    ) -> Result<LegacyServiceTask<Output>> {
+        let capacity = self
+            .engine
+            .pool_diagnostics()
+            .map_err(Error::from_runtime)?
+            .pool_size;
+        let executor = self.executor.owner().service_executor(capacity)?;
+        Ok(executor.start(action))
+    }
+
     /// Creates a separate legacy generation. Ordinary clients cannot be converted.
     /// Engine construction/registration is lazy and starts no network resources here.
     /// Bindings create separate executors for legacy close domains and close each at
@@ -463,23 +480,42 @@ impl LegacyOperation {
         maximum_pages: Option<usize>,
         bar_time: LegacyBarTime,
     ) -> Result<LegacyBarSeries> {
-        crate::services::legacy_bar_series(
-            &self.context,
-            request,
-            collect,
-            maximum_pages,
-            bar_time,
-            |request, purpose| {
-                let raw = self.executor.executor.execute_raw(
-                    &self.executor.engine,
-                    &self.context,
-                    request,
-                    purpose,
-                    None,
-                )?;
-                self.executor.executor.decode_unpriced(&self.context, raw)
-            },
-        )
+        let run = |context: &OperationContext, pin: Option<&PinHandle>| {
+            crate::services::legacy_bar_series(
+                context,
+                request.clone(),
+                collect,
+                maximum_pages,
+                bar_time.clone(),
+                |request, purpose| {
+                    let raw = match pin {
+                        Some(pin) => self.executor.executor.execute_pinned_raw(
+                            &self.executor.engine,
+                            pin,
+                            context,
+                            request,
+                            purpose,
+                            None,
+                        )?,
+                        None => self.executor.executor.execute_raw(
+                            &self.executor.engine,
+                            context,
+                            request,
+                            purpose,
+                            None,
+                        )?,
+                    };
+                    self.executor.executor.decode_unpriced(context, raw)
+                },
+            )
+        };
+        if collect {
+            self.retry_pinned_collection(|attempt_context| {
+                self.with_collection_pin(attempt_context, |pin| run(attempt_context, Some(pin)))
+            })
+        } else {
+            run(&self.context, None)
+        }
     }
 
     /// Single minute-domain query with the original protocol DTO projection.
@@ -615,23 +651,86 @@ impl LegacyOperation {
         opening: bool,
         maximum_pages: Option<usize>,
     ) -> Result<LegacyTradeRead> {
-        crate::services::legacy_trade_read(
+        let run = |context: &OperationContext, pin: Option<&PinHandle>| {
+            crate::services::legacy_trade_read(
+                context,
+                request.clone(),
+                collect,
+                opening,
+                maximum_pages,
+                |request, purpose| {
+                    let raw = match pin {
+                        Some(pin) => self.executor.executor.execute_pinned_raw(
+                            &self.executor.engine,
+                            pin,
+                            context,
+                            request,
+                            purpose,
+                            None,
+                        )?,
+                        None => self.executor.executor.execute_raw(
+                            &self.executor.engine,
+                            context,
+                            request,
+                            purpose,
+                            None,
+                        )?,
+                    };
+                    self.executor.executor.decode_unpriced(context, raw)
+                },
+            )
+        };
+        if collect || opening {
+            self.retry_pinned_collection(|attempt_context| {
+                self.with_collection_pin(attempt_context, |pin| run(attempt_context, Some(pin)))
+            })
+        } else {
+            run(&self.context, None)
+        }
+    }
+
+    fn retry_pinned_collection<T>(
+        &self,
+        mut action: impl FnMut(&OperationContext) -> Result<T>,
+    ) -> Result<T> {
+        crate::services::retry_collection(
             &self.context,
-            request,
-            collect,
-            opening,
-            maximum_pages,
-            |request, purpose| {
-                let raw = self.executor.executor.execute_raw(
-                    &self.executor.engine,
-                    &self.context,
-                    request,
-                    purpose,
-                    None,
-                )?;
-                self.executor.executor.decode_unpriced(&self.context, raw)
-            },
+            Some(LEGACY_COLLECTION_RESTART_LIMIT),
+            &mut action,
         )
+    }
+
+    fn with_collection_pin<T>(
+        &self,
+        context: &OperationContext,
+        action: impl FnOnce(&PinHandle) -> Result<T>,
+    ) -> Result<T> {
+        let mut pin = self
+            .executor
+            .executor
+            .acquire_pin(&self.executor.engine, context)?;
+        let result = pin.handle().and_then(action);
+        match result {
+            Ok(value) => {
+                self.executor
+                    .executor
+                    .release_pin(context, &mut pin, None)?;
+                Ok(value)
+            }
+            Err(root) => {
+                match self
+                    .executor
+                    .executor
+                    .release_pin(context, &mut pin, Some(root))
+                {
+                    Err(error) => Err(error),
+                    Ok(()) => Err(Error::new(
+                        ErrorKind::Internal,
+                        "legacy collection pin cleanup lost its failure cause",
+                    )),
+                }
+            }
+        }
     }
 
     /// No metadata is implicitly loaded here. The binding either prepared the

@@ -3,7 +3,39 @@ use crate::helper_f10::builtin;
 use crate::helper_numeric::callback;
 use eltdx::helpers::theme::{update_group, ThemeUpdate, RANK_FIELDS};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyIterator, PyTuple};
+use pyo3::types::{PyDict, PyIterator, PyList, PyTuple};
+
+#[pyclass]
+struct ThemeQuery {
+    helper: Py<PyAny>,
+    scope: Py<PyDict>,
+}
+
+#[pymethods]
+impl ThemeQuery {
+    fn __call__(&self, py: Python<'_>, row: Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let result = (|| {
+            self.helper
+                .bind(py)
+                .getattr("stock_topics")?
+                .call1((row.getattr("full_code")?,))?
+                .getattr("topics")
+        })();
+        match result {
+            Ok(topics) => Ok(topics.unbind()),
+            Err(error) => {
+                let scope = self.scope.bind(py);
+                if !builtin(scope, "isinstance")?
+                    .call1((error.value(py), builtin(scope, "Exception")?))?
+                    .is_truthy()?
+                {
+                    return Err(error);
+                }
+                Ok(PyTuple::empty(py).into_any().unbind())
+            }
+        }
+    }
+}
 
 #[pyclass]
 struct ThemeSortKey;
@@ -165,25 +197,36 @@ pub fn helper_theme_strength<'py>(
     kwargs.set_item("count", py.None())?;
     let ladder = helper.call_method("limit_ladder", (codes,), Some(&kwargs))?;
     let grouped = PyDict::new(py);
+    let jobs = PyList::empty(py);
+    let requested = PyList::empty(py);
+    let query = Py::new(
+        py,
+        ThemeQuery {
+            helper: helper.clone().unbind(),
+            scope: scope.clone().unbind(),
+        },
+    )?;
     for row in ladder.getattr("rows")?.try_iter()? {
-        py.check_signals()?;
         let row = row?;
-        let topics: PyResult<Bound<'py, PyAny>> = (|| {
-            let get = helper.getattr("stock_topics")?;
-            get.call1((row.getattr("full_code")?,))?.getattr("topics")
-        })();
-        let topics = match topics {
-            Ok(topics) => topics,
-            Err(error) => {
-                if !builtin(&scope, "isinstance")?
-                    .call1((error.value(py), builtin(&scope, "Exception")?))?
-                    .is_truthy()?
-                {
-                    return Err(error);
-                }
-                PyTuple::empty(py).into_any()
-            }
-        };
+        requested.append(&row)?;
+        jobs.append((query.clone_ref(py), (row,), PyDict::new(py)))?;
+    }
+    let client = helper.getattr("_client")?;
+    let scheduling = py.import("eltdx.api._scheduling")?;
+    let workers = scheduling.getattr("f10_workers")?.call1((&client,))?;
+    let responses = scheduling
+        .getattr("call_results")?
+        .call1((&client, jobs, false, workers))?;
+    for pair in py
+        .import("builtins")?
+        .getattr("zip")?
+        .call1((requested, responses))?
+        .try_iter()?
+    {
+        py.check_signals()?;
+        let pair = pair?;
+        let row = pair.get_item(0)?;
+        let topics = pair.get_item(1)?;
         for topic in topics.try_iter()? {
             py.check_signals()?;
             let topic = topic?;

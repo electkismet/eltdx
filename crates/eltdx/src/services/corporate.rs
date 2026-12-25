@@ -8,6 +8,7 @@ use crate::hq::{decode::DecodedReply, executor::HqExecutor};
 use crate::operation::{
     ChildPurpose, OperationContext, OperationOptions, RecoveryLimit, WorkLimits,
 };
+use crate::scheduling::map_ordered;
 use crate::types::{
     AdjustmentFactors, Amount, BatchItem, BatchItemState, BatchOutcome, CapitalChangeBlock,
     CapitalEvent, CapitalQuery, FactorQuery, FinanceField, FinanceProjection, FinanceQuery,
@@ -236,102 +237,122 @@ impl CorporateService {
         // This wire domain needs no security-table precision. Freeze the
         // operation's existing metadata instead of introducing catalog I/O.
         super::capture_existing_metadata(context, &self.namespace, ids)?;
+        let batch_size = query.batch_size();
+        let chunks = codes.chunks(batch_size).map(<[_]>::to_vec).collect();
+        let requested = ids.to_vec();
+        let service = self.clone();
+        let shared_context = Arc::new(context.clone());
+        let batches = map_ordered(
+            &shared_context,
+            self.config.pool_size(),
+            chunks,
+            move |chunk_index, chunk, context| {
+                let mut items = Vec::new();
+                items.try_reserve(chunk.len()).map_err(allocation_error)?;
+                let mut metas = Vec::new();
+                let mut cursor = CapitalPrefix::new(chunk.len());
+                while let Some(consumed) = cursor.remaining() {
+                    context.check_boundary(TimeoutPhase::Admission)?;
+                    let remaining = &chunk[consumed..];
+                    let request = CommandRequest::CapitalChanges(
+                        CapitalChangesRequest::new_batch(remaining.to_vec())
+                            .map_err(Error::from_protocol)?,
+                    );
+                    let decoded = fetch_corporate_reply(context, request, |request| {
+                        let raw = service.executor.execute_raw(
+                            &service.engine,
+                            context,
+                            request,
+                            if chunk_index == 0 && consumed == 0 {
+                                ChildPurpose::Required
+                            } else {
+                                ChildPurpose::Page
+                            },
+                            None,
+                        )?;
+                        service.executor.decode_received(context, raw)
+                    })?;
+                    let CommandResponse::CapitalChanges(page) = &decoded.response else {
+                        return Err(wrong("capital changes"));
+                    };
+                    if page.blocks.is_empty() || page.blocks.len() > remaining.len() {
+                        return Err(wrong("empty or excess capital prefix"));
+                    }
+                    for (expected, block) in remaining.iter().zip(&page.blocks) {
+                        let actual = strict_id(block.market, &block.code)?;
+                        if actual != identity_from_market(expected.market(), expected.number())? {
+                            return Err(wrong("capital prefix identity"));
+                        }
+                        for event in &block.records {
+                            if event.market_id != block.market_id || event.code != block.code {
+                                return Err(wrong("capital event identity"));
+                            }
+                        }
+                    }
+                    let ranges = page
+                        .blocks
+                        .iter()
+                        .flat_map(|block| block.records.iter().map(|event| event.record_range))
+                        .collect::<Vec<_>>();
+                    let meta = service.meta(context, &decoded, &ranges, "corporate.capital")?;
+                    for block in &page.blocks {
+                        let index = chunk_index * batch_size + items.len();
+                        let id = requested[index].clone();
+                        let mut events = Vec::new();
+                        events
+                            .try_reserve(block.records.len())
+                            .map_err(allocation_error)?;
+                        for event in &block.records {
+                            events.push(
+                                CapitalEvent::from_wire(
+                                    event.date_raw,
+                                    event.category_raw,
+                                    [event.c1_raw, event.c2_raw, event.c3_raw, event.c4_raw],
+                                    event.reserved_7,
+                                )
+                                .with_name(event.category_name),
+                            );
+                        }
+                        let row_meta = service.meta(
+                            context,
+                            &decoded,
+                            &block
+                                .records
+                                .iter()
+                                .map(|event| event.record_range)
+                                .collect::<Vec<_>>(),
+                            "corporate.capital",
+                        )?;
+                        items.push(BatchItem::new(
+                            index,
+                            id.clone(),
+                            BatchItemState::Present(CapitalChangeBlock::new(
+                                id,
+                                events,
+                                page.declared_blocks,
+                                row_meta,
+                            )),
+                        ));
+                    }
+                    context.record_work(page.blocks.len(), 0)?;
+                    cursor
+                        .advance(page.blocks.len(), true)
+                        .map_err(|_| wrong("capital prefix"))?;
+                    metas.push(meta);
+                }
+                Ok((items, metas))
+            },
+        )?;
         let mut items = Vec::new();
         items.try_reserve(ids.len()).map_err(allocation_error)?;
         let mut metas = Vec::new();
-        let mut page_index = 0;
-        for chunk in codes.chunks(query.batch_size()) {
-            let mut cursor = CapitalPrefix::new(chunk.len());
-            while let Some(consumed) = cursor.remaining() {
-                context.check_boundary(TimeoutPhase::Admission)?;
-                let remaining = &chunk[consumed..];
-                let request = CommandRequest::CapitalChanges(
-                    CapitalChangesRequest::new_batch(remaining.to_vec())
-                        .map_err(Error::from_protocol)?,
-                );
-                let decoded = fetch_corporate_reply(context, request, |request| {
-                    let raw = self.executor.execute_raw(
-                        &self.engine,
-                        context,
-                        request,
-                        if page_index == 0 {
-                            ChildPurpose::Required
-                        } else {
-                            ChildPurpose::Page
-                        },
-                        None,
-                    )?;
-                    self.executor.decode_received(context, raw)
-                })?;
-                let CommandResponse::CapitalChanges(page) = &decoded.response else {
-                    return Err(wrong("capital changes"));
-                };
-                if page.blocks.is_empty() || page.blocks.len() > remaining.len() {
-                    return Err(wrong("empty or excess capital prefix"));
-                }
-                for (expected, block) in remaining.iter().zip(&page.blocks) {
-                    let actual = strict_id(block.market, &block.code)?;
-                    if actual != identity_from_market(expected.market(), expected.number())? {
-                        return Err(wrong("capital prefix identity"));
-                    }
-                    for event in &block.records {
-                        if event.market_id != block.market_id || event.code != block.code {
-                            return Err(wrong("capital event identity"));
-                        }
-                    }
-                }
-                let ranges = page
-                    .blocks
-                    .iter()
-                    .flat_map(|block| block.records.iter().map(|event| event.record_range))
-                    .collect::<Vec<_>>();
-                let meta = self.meta(context, &decoded, &ranges, "corporate.capital")?;
-                for block in &page.blocks {
-                    let index = items.len();
-                    let id = ids[index].clone();
-                    let mut events = Vec::new();
-                    events
-                        .try_reserve(block.records.len())
-                        .map_err(allocation_error)?;
-                    for event in &block.records {
-                        events.push(
-                            CapitalEvent::from_wire(
-                                event.date_raw,
-                                event.category_raw,
-                                [event.c1_raw, event.c2_raw, event.c3_raw, event.c4_raw],
-                                event.reserved_7,
-                            )
-                            .with_name(event.category_name),
-                        );
-                    }
-                    let row_meta = self.meta(
-                        context,
-                        &decoded,
-                        &block
-                            .records
-                            .iter()
-                            .map(|event| event.record_range)
-                            .collect::<Vec<_>>(),
-                        "corporate.capital",
-                    )?;
-                    items.push(BatchItem::new(
-                        index,
-                        id.clone(),
-                        BatchItemState::Present(CapitalChangeBlock::new(
-                            id,
-                            events,
-                            page.declared_blocks,
-                            row_meta,
-                        )),
-                    ));
-                }
-                context.record_work(page.blocks.len(), 0)?;
-                cursor
-                    .advance(page.blocks.len(), true)
-                    .map_err(|_| wrong("capital prefix"))?;
-                page_index += 1;
-                metas.push(meta);
-            }
+        for (chunk_items, chunk_metas) in batches {
+            context.check_boundary(TimeoutPhase::Aggregate)?;
+            items.extend(chunk_items);
+            metas
+                .try_reserve(chunk_metas.len())
+                .map_err(allocation_error)?;
+            metas.extend(chunk_metas);
         }
         Ok(BatchOutcome::with_meta(
             items,
@@ -385,41 +406,50 @@ impl CorporateService {
             return Ok(BatchOutcome::new(Vec::new()));
         }
         super::capture_existing_metadata(context, &self.namespace, ids)?;
-        let mut first = true;
+        let chunks = codes.chunks(chunk_size).map(<[_]>::to_vec).collect();
+        let service = self.clone();
+        let shared_context = Arc::new(context.clone());
+        let batches = map_ordered(
+            &shared_context,
+            self.config.pool_size(),
+            chunks,
+            move |chunk_index, chunk, context| {
+                let mut execute = |part: &[NormalizedCode], recovery: bool| {
+                    let purpose = if recovery {
+                        ChildPurpose::MissingRecovery
+                    } else if chunk_index == 0 {
+                        first_purpose
+                    } else {
+                        ChildPurpose::Page
+                    };
+                    let request = CommandRequest::FinanceBatch(
+                        FinanceBatchRequest::new(part.to_vec()).map_err(Error::from_protocol)?,
+                    );
+                    fetch_corporate_reply(context, request, |request| {
+                        let raw = service.executor.execute_raw(
+                            &service.engine,
+                            context,
+                            request,
+                            purpose,
+                            recovery.then_some(FINANCE_RECOVERY),
+                        )?;
+                        service.executor.decode_received(context, raw)
+                    })
+                };
+                ordered_tree(
+                    context,
+                    &chunk,
+                    false,
+                    &mut |part, recovery| finance_step(context, part, recovery, &mut execute),
+                    &merge_finance,
+                )
+            },
+        )?;
         let mut slots = Vec::new();
         let mut metas = Vec::new();
         slots.try_reserve(ids.len()).map_err(allocation_error)?;
-        let mut execute = |part: &[NormalizedCode], recovery: bool| {
-            let purpose = if recovery {
-                ChildPurpose::MissingRecovery
-            } else if first {
-                first = false;
-                first_purpose
-            } else {
-                ChildPurpose::Page
-            };
-            let request = CommandRequest::FinanceBatch(
-                FinanceBatchRequest::new(part.to_vec()).map_err(Error::from_protocol)?,
-            );
-            fetch_corporate_reply(context, request, |request| {
-                let raw = self.executor.execute_raw(
-                    &self.engine,
-                    context,
-                    request,
-                    purpose,
-                    recovery.then_some(FINANCE_RECOVERY),
-                )?;
-                self.executor.decode_received(context, raw)
-            })
-        };
-        for chunk in codes.chunks(chunk_size) {
-            let fetched = ordered_tree(
-                context,
-                chunk,
-                false,
-                &mut |part, recovery| finance_step(context, part, recovery, &mut execute),
-                &merge_finance,
-            )?;
+        for fetched in batches {
+            context.check_boundary(TimeoutPhase::Aggregate)?;
             for reply in &fetched.replies {
                 let ranges = match &reply.response {
                     CommandResponse::FinanceBatch(page) => {

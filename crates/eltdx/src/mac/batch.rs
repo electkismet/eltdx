@@ -3,6 +3,7 @@ use super::ex_query::BarsQuery;
 use super::{Bar, MacExClient};
 use crate::{Error, ErrorKind, OperationOptions, Result, TimeoutPhase};
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 impl MacExClient {
     /// Fetch bars concurrently using at most max_workers independent connections.
@@ -28,20 +29,29 @@ impl MacExClient {
             return Ok(Vec::new());
         }
         let workers = max_workers.get().min(queries.len());
+        let next = AtomicUsize::new(0);
         let mut results = std::thread::scope(|scope| {
             let mut tasks = Vec::with_capacity(workers);
             for worker in 0..workers {
                 let context = &context;
+                let next = &next;
                 let task = std::thread::Builder::new()
                     .name("eltdx-macex-batch".into())
                     .spawn_scoped(scope, move || {
                         let connection = self.inner.batch_connection(worker)?;
                         let mut rows = Vec::new();
-                        for index in (worker..queries.len()).step_by(workers) {
+                        loop {
+                            if context.check_boundary(TimeoutPhase::Queue).is_err() {
+                                break;
+                            }
+                            let index = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(query) = queries.get(index) else {
+                                break;
+                            };
                             let result = super::services::bars(
                                 &connection.0,
                                 context,
-                                queries[index].common(),
+                                query.common(),
                                 self.config().xdxr_provider.clone(),
                             )
                             .map(|collection| collection.rows);

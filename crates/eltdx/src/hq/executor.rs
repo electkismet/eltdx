@@ -634,7 +634,7 @@ impl HqExecutor {
     ) -> Error {
         let root = context.stop(context.annotate(root, TimeoutPhase::Response, Some(command)));
         let result = (|| {
-            context.claim_cleanup()?;
+            context.ensure_cleanup_budget()?;
             let confirmation = pending.begin_cancel().map_err(Error::from_runtime)?;
             loop {
                 match confirmation
